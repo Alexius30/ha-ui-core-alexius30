@@ -1,0 +1,37 @@
+# HA UI Core · Alexius30
+
+Eigenständiges Community-Projekt von Alexius30. Entwicklungsstand 0.1.0b1.
+Für ein Testsystem den Ordner custom_components/ha_ui_core_alexius30 unter
+/config/custom_components/ ablegen, HA neu starten und HA UI Core · Alexius30
+über Geräte & Dienste hinzufügen. HACS-Metadaten liegen bei. HACS und HA
+sind noch nicht live getestet.
+
+Katalog unter /ha-ui-core-alexius30/index.html öffnen.
+Statische Dateien sind öffentlich erreichbar. Nur Code und Beispieldaten
+ausliefern. Nach Entfernen der Integration HA neu starten.
+
+## Einbindung
+
+    const ui = await import("/ha-ui-core-alexius30/v1.js");
+    if (ui.apiVersion !== 1) throw Error("API v1 erforderlich");
+    const main = ui.mount(host, "Energie");
+    main.append(ui.metric({label:"PV", value:2840, unit:"W"}));
+
+host ist ein eigenes HTML-Element mit offenem Shadow DOM. Fehler im
+Frontend abfangen und anzeigen. Keine Backend-Abhängigkeit eintragen.
+API v1 umfasst mount, metric, bar, segments, card, pagedList, element,
+styles und number. Inkompatible Änderungen in einer neuen v2.js anbieten.
+Nach Updates die Seite neu laden.
+
+## HACS (Beta)
+
+Unter HACS → Benutzerdefinierte Repositories die URL
+https://github.com/Alexius30/ha-ui-core-alexius30 als Integration eintragen.
+Vorabversionen anzeigen, die Beta herunterladen, Home Assistant neu starten
+und die Integration hinzufügen. Die Bibliothek stellt keine eigenen
+Sensoren bereit. Der Katalog verwendet ausschließlich Beispieldaten.
+
+## Entwicklung
+
+Für den Browsertest Python mit Playwright und Chromium installieren.
+Im Projektordner `python tests/check_catalog.py` ausführen.
