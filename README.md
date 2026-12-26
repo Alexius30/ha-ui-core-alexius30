@@ -97,3 +97,12 @@ von TimescaleDB. Änderungen werden nach zwei Sekunden gebündelt geschrieben,
 beim regulären Stop abschließend gesichert. Abschalten der Speicherung entfernt
 archivierte Einträge, der RAM-Puffer bleibt aktiv. Bei nicht lesbarem Archiv
 bleibt die Datei erhalten und das Logcenter bis zur Reparatur inaktiv.
+
+## Dashboard API v1
+
+`dashboard-v1.mjs` stellt Navigation, Überschriften, Abschnitte, Kennzahlen,
+`axisLayout(width, startMs, endMs, zone, unit, bounds)` und
+`chartFilters(series, unit, toggle)` bereit. Die HTML-Helfer erwarten für
+Inhalt und Aktionen vertrauenswürdiges Markup. Datenbeschriftungen werden
+maskiert. Filter werden außerhalb des Canvas platziert. Die konsumierende
+Integration besitzt die ECharts-Instanz und die Messwerte.
