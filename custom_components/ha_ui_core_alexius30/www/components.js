@@ -99,32 +99,55 @@ export function reorder(items, title, change) {
   });
   return box;
 }
-export function selection(set, matches, refresh) {
-  const count = el("b", set.size + " ausgewählt");
+export function selection(set,matches,refresh,onCount){
+  const sync=()=>onCount(set.size);
+  const update=fn=>{fn();sync();refresh()};
   return {
-    tools: line(
-      count,
-      btn("Alle Treffer", () => {
-        matches().forEach((x) => set.add(x));
-        refresh();
-      }),
-      btn("Auswahl leeren", () => {
-        set.clear();
-        refresh();
-      }),
+    sync,
+    tools:line(
+      btn("Alle Treffer",()=>update(()=>matches().forEach(x=>set.add(x)))),
+      btn("Auswahl leeren",()=>update(()=>set.clear())),
     ),
-    check(id) {
-      const c = el("input");
-      c.type = "checkbox";
-      c.checked = set.has(id);
-      c.setAttribute("aria-label", "Auswahl " + id);
-      c.onchange = () => {
-        if (c.checked) set.add(id);
-        else set.delete(id);
-        count.textContent = set.size + " ausgewählt";
+    check(id){
+      const c=el("input");
+      c.type="checkbox";
+      c.checked=set.has(id);
+      c.setAttribute("aria-label","Auswahl "+id);
+      c.onchange=()=>{
+        if(c.checked)set.add(id);else set.delete(id);
+        sync();
       };
       return c;
     },
+  };
+}
+
+export function confirmRemoval(main,name){
+  return new Promise(resolve=>{
+    const dialog=el("dialog");
+    dialog.setAttribute("aria-label","Entfernen bestätigen");
+    const cancel=btn("Abbrechen",()=>dialog.close());
+    const remove=btn("Entfernen",()=>dialog.close("remove"));
+    remove.className="danger-action";
+    dialog.append(el("h2","Eintrag wirklich entfernen?"),el("strong",name),
+      el("p","Die Änderung wird in den Entwurf übernommen."),line(cancel,remove));
+    dialog.onclose=()=>{dialog.remove();resolve(dialog.returnValue==="remove")};
+    main.append(dialog);
+    dialog.showModal();
+    cancel.focus();
+  });
+}
+
+export function busyIndicator(main){
+  const node=el("div",null,"busy-indicator");
+  node.setAttribute("role","status");
+  node.hidden=true;
+  main.before(node);
+  return message=>{
+    node.hidden=!message;
+    main.setAttribute("aria-busy",String(!!message));
+    node.replaceChildren();
+    if(message)node.append(el("strong",message),el("progress"));
   };
 }
 export function conditions(fields, options, apply) {

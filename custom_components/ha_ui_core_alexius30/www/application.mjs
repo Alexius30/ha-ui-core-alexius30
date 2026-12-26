@@ -87,6 +87,56 @@ main.page .draft-strip{position:sticky;bottom:6px;z-index:2;background:var(--pap
 main.page .draft-strip:empty{display:none}
 main.page .draft-strip:has(details[open]){max-height:45vh;overflow:auto}
 main.page .draft-strip summary{cursor:pointer;font-weight:600}
+:host(.storage-panel){max-height:100dvh}
+main.storage-view{max-width:1320px;padding:clamp(10px,1.5cqw,20px);gap:10px}
+main.storage-view .view{gap:10px}
+main.storage-view .storage-toolbar{gap:6px}
+main.storage-view .storage-toolbar .notice{font-size:13px}
+main.storage-view .storage-toolbar p{margin:0}
+main.storage-view .storage-toolbar>div:last-child{flex:1}
+main.storage-view .filter-row{margin-block:5px;padding:7px 10px}
+main.storage-view .filter-row>div:first-of-type{flex:1 1 32%}
+main.storage-view .filter-row button{min-width:115px;white-space:nowrap}
+main.storage-view .filter-row button[aria-pressed=false],main.page .bulk-actions button[aria-pressed=false]{background:color-mix(in srgb,var(--tone) 26%,var(--paper))}
+main.storage-view .control-panel{margin:5px 0 10px;padding:9px}
+main.storage-view .bulk-panel p{margin:4px 0 0}
+main.storage-view .draft-strip{bottom:0;box-shadow:0 -4px 16px #0003;border-color:#238aea}
+@container(min-width:1040px){
+ main.storage-view{grid-template-columns:auto 1fr}
+ main.storage-view>#main-navigation button{font-size:14px;padding:6px 8px}
+ main.storage-view>#main-navigation{justify-content:end;align-items:center;padding:0;border:0}
+ main.storage-view>.view,main.storage-view>#global-status{grid-column:1/-1}
+ main.storage-view .bulk-panel[open]{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+ main.storage-view .bulk-panel[open] summary{flex:0 0 auto;white-space:nowrap;font-size:13px}
+ main.storage-view .bulk-panel[open] .bulk-actions button{padding-inline:7px}
+ main.storage-view .bulk-panel[open] .bulk-actions{flex:1;margin:0}
+ main.storage-view .bulk-panel p{flex-basis:100%}
+}
+main.page details>summary{list-style:none;display:flex;align-items:center;gap:8px;cursor:pointer;min-height:44px;padding:7px 12px;border:1px solid var(--edge);background:color-mix(in srgb,#4895ef 7%,var(--paper));border-radius:11px;font-weight:600}
+main.page details>summary::-webkit-details-marker{display:none}
+main.page details>summary:after{content:"";margin:0 6px 4px auto;flex:0 0 9px;height:9px;transform:rotate(45deg);border:solid #399aed;border-width:0 2px 2px 0}
+main.page details[open]>summary:after{transform:rotate(225deg);margin-block:5px 0}
+main.page details>summary:hover,main.page details[open]>summary,main.page .shortcut-grid button:hover{border-color:#318fed;background:color-mix(in srgb,#328bfe 14%,var(--paper))}
+main.page .shortcut-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:12px}
+main.page .shortcut-grid button{display:flex;gap:14px;align-items:center;text-align:left;background:color-mix(in srgb,#4895ef 9%,var(--paper));padding:14px}
+main.page .shortcut-grid span{flex:1}
+main.page .shortcut-grid small{display:block;margin-top:4px}
+main.page .bulk-panel[open]{border:1px solid #2185ea;border-radius:12px;background:color-mix(in srgb,#2887f5 10%,var(--paper));padding:8px}
+main.page .bulk-actions{justify-content:flex-start;gap:7px;margin-top:8px}
+main.page .bulk-actions :is(select,button){min-height:44px;padding:7px 10px;font-size:13px;font-weight:600}
+main.page .bulk-actions select{flex:1 1 135px;width:135px}
+main.page .bulk-actions>.line{display:contents}
+main.page .bulk-actions button[aria-pressed]{border-color:var(--tone);background:color-mix(in srgb,var(--tone) 12%,var(--paper))}
+main.page .bulk-actions button[aria-pressed=true]{background:var(--tone);color:white}
+main.page .bulk-actions button[aria-pressed=true]:before{content:"✓ "}
+main.page .filter-row:has(input:checked){border-color:#238aea;background:color-mix(in srgb,#168dea 10%,var(--paper))}
+main.page .danger-action{color:white;background:#ad2941}
+main.page .draft-strip .volume{padding:4px 8px 10px;gap:5px;font-variant-numeric:tabular-nums}
+main.page .decrease{color:var(--ok)}
+main.page .increase{color:var(--warn)}
+.busy-indicator:not([hidden]){position:fixed;inset:0;display:grid;align-content:center;justify-items:center;z-index:1000;background:#071528cc;color:white;gap:16px}
+.busy-indicator progress{width:min(300px,80vw);height:8px}
+@container(max-width:620px){main.page .shortcut-grid{grid-template-columns:1fr}}
 @container(max-width:520px){main.page .filter-row{gap:6px}main.page .profile{flex:1 0 100%;max-width:100%}}
 `;
 
