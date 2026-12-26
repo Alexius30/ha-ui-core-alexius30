@@ -77,6 +77,12 @@ progress{grid-column:1/-1;width:100%;height:8px;border:0;border-radius:8px;overf
 progress::-webkit-progress-bar{background:var(--edge)}progress::-webkit-progress-value{background:var(--accent);border-radius:8px}
 .item{border-top:1px solid var(--edge);padding:12px 0}.item>div{flex:1 1 200px}
 input[type=search]{width:100%;margin:14px 0}
+:host{height:100%;overflow:auto;--space:16px;--radius:12px;--ok:#167962;--warn:#a86108;--bad:#ba3547}
+:host([dark]){--ok:#51d5be;--warn:#ffc376;--bad:#ff9caa}
+.notice{display:flex;align-items:center;gap:12px;padding:12px var(--space);border-radius:var(--radius);background:color-mix(in srgb,var(--tone) 9%,var(--paper));border-inline-start:4px solid var(--tone)}
+.notice b{color:var(--tone)}.fields{display:grid;gap:12px}.fields label{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.fields label span{flex:1 1 140px}.fields input{accent-color:var(--accent)}
+.plot{width:100%;height:160px;color:var(--accent);display:block}.plot line{stroke:var(--edge)}.plot polyline{stroke:currentColor;stroke-width:2.5;fill:none;vector-effect:non-scaling-stroke}.scrub{width:100%;accent-color:var(--accent);padding:0}.axis{display:flex;justify-content:space-between}.menu{border:0;background:transparent;font-size:22px}
+:host([panel]){min-height:0;display:block;overflow:auto;height:100%;padding-bottom:env(safe-area-inset-bottom)}
 @container(max-width:540px){.card{padding:14px}.grid,main{gap:10px}button,select{padding:8px 10px;font-size:14px}}
 `;
 
@@ -85,8 +91,104 @@ export function mount(host,title) {
   const main=element("main"), head=element("header",null,"line");
   const theme=element("button",host.hasAttribute("dark")?"Hellmodus":"Dunkelmodus");
   theme.onclick=()=>theme.textContent=host.toggleAttribute("dark")?"Hellmodus":"Dunkelmodus";
+  if(host.panel || location.pathname.startsWith("/alexius30-")){
+    host.setAttribute("panel","");
+    const menu=element("button","☰","menu");menu.setAttribute("aria-label","Menü");
+    menu.onclick=()=>host.dispatchEvent(new CustomEvent("hass-toggle-menu",{bubbles:true,composed:true}));
+    head.append(menu);
+  }
   head.append(element("h1",title),theme);
   main.append(head);
   root.replaceChildren(element("style",styles),main);
   return main;
+}
+
+export function notice(level,message){
+  const [tone,label]=({ok:["ok","Aktiv"],warning:["warn","Hinweis"],error:["bad","Fehler"]})[level]??["accent","Info"];
+  const row=element("div",null,"notice");
+  row.style.setProperty("--tone","var(--"+tone+")");
+  row.setAttribute("role",level==="error"?"alert":"status");
+  row.append(element("b",label),element("span",message));
+  return row;
+}
+
+// Emit only valid changes. Consumers own persistence and domain-specific rules.
+export function editor(fields,change){
+  const form=element("form",null,"fields");
+  form.onsubmit=e=>e.preventDefault();
+  for(const {key,label,type,value,options,min,max,step} of fields){
+    const row=element("label"),input=element(options?"select":"input");
+    if(options)for(const [id,title] of options)input.add(new Option(title,id));
+    else input.type=type;
+    input.name=key;
+    for(const [k,v] of Object.entries({min,max,step}))if(v!=null)input[k]=v;
+    if(type==="checkbox")input.checked=Boolean(value);
+    else {input.value=value;input.required=true}
+    input.oninput=()=>{
+      if(input.checkValidity())change(key,type==="checkbox"?input.checked:
+        ["number","range"].includes(type)?input.valueAsNumber:input.value);
+    };
+    row.append(element("span",label),input);
+    form.append(row);
+  }
+  return form;
+}
+
+export function chart(title,points,unit){
+  const box=card(title);
+  if(!points.length||points.some(p=>!Number.isFinite(p.value))){
+    box.append(notice("warning","Keine vollständige Datenreihe"));return box;
+  }
+  const svg=tag=>document.createElementNS("http://www.w3.org/2000/svg",tag);
+  const plot=svg("svg"),line=svg("polyline"),cursor=svg("line");
+  plot.setAttribute("viewBox","0 0 600 160");
+  plot.setAttribute("preserveAspectRatio","none");
+  plot.setAttribute("class","plot");
+  plot.setAttribute("aria-hidden","true");
+  let low=0,high=0;
+  for(const p of points){low=Math.min(low,p.value);high=Math.max(high,p.value)}
+  const last=points.length-1,x=i=>last?600*i/last:300,y=v=>150-140*(v-low)/(high-low||1);
+  for(const val of new Set([low,0,high])){
+    const guide=svg("line");
+    guide.setAttribute("x2","600");
+    for(const a of ["y1","y2"])guide.setAttribute(a,y(val));
+    plot.append(guide);
+  }
+  line.setAttribute("points",points.map((p,i)=>x(i)+","+y(p.value)).join(" "));
+  cursor.setAttribute("y2",160);
+  const dot=svg("circle");dot.setAttribute("r",5);dot.setAttribute("fill","currentColor");
+  plot.append(line,cursor,dot);
+  const output=element("output",null,"value"),range=element("input",null,"scrub");
+  range.type="range";range.min=0;range.max=last;range.setAttribute("aria-label",title);
+  function show(i){
+    range.value=i;
+    const p=points[i];
+    output.textContent=p.label+" · "+number.format(p.value)+" "+unit;
+    range.setAttribute("aria-valuetext",output.textContent);
+    cursor.setAttribute("x1",x(i));cursor.setAttribute("x2",x(i));
+    dot.setAttribute("cx",x(i));dot.setAttribute("cy",y(p.value));
+  }
+  range.oninput=()=>show(range.valueAsNumber);
+  plot.onpointerdown=plot.onpointermove=e=>{
+    const rect=plot.getBoundingClientRect();
+    if(rect.width)show(Math.round(last*Math.max(0,Math.min(1,(e.clientX-rect.left)/rect.width))));
+  };
+  const axis=element("div",null,"axis muted");
+  axis.append(element("span",points[0].label),element("span",points[last].label));
+  box.append(output,plot,axis,range);
+  show(last);
+  return box;
+}
+
+export function searchable(items,render,match,placeholder="Suchen"){
+  const root=element("div"),search=element("input"),list=pagedList(items,render);
+  search.type="search";search.placeholder=placeholder;search.setAttribute("aria-label",placeholder);
+  let frame;
+  function refresh(){
+    const query=search.value.trim().toLowerCase();
+    list.filter(item=>match(item,query));
+  }
+  search.oninput=()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(refresh)};
+  root.append(search,list.root);
+  return {root,refresh,search};
 }

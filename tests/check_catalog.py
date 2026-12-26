@@ -23,6 +23,16 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright()
         for label, expected in (("Speicher", "Datenbankspeicher"), ("PV", "PV-Produktion")):
             page.get_by_role("button", name=label, exact=True).click()
             assert expected in page.locator(".bar").inner_text()
+    page.get_by_role("button", name="Fehler", exact=True).click()
+    page.get_by_role("alert").wait_for(timeout=2000)
+    page.get_by_role("checkbox").uncheck()
+    page.get_by_text("Simulation pausiert").wait_for(timeout=2000)
+    page.get_by_role("button",name="Weiter").click()
+    assert page.locator(".item").first.inner_text()=="Messstelle 21"
+    page.get_by_role("searchbox").fill("42")
+    page.get_by_text("Messstelle 42",exact=True).wait_for(timeout=2000)
+    page.locator(".scrub").press("Home")
+    assert "8:00" in page.locator("output").inner_text()
     assert not errors, errors
     browser.close()
     server.shutdown()

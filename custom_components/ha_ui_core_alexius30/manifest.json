@@ -1,13 +1,18 @@
 {
   "domain": "ha_ui_core_alexius30",
   "name": "HA UI Core · Alexius30",
-  "codeowners": ["@Alexius30"],
+  "codeowners": [
+    "@Alexius30"
+  ],
   "config_flow": true,
-  "dependencies": ["http"],
+  "dependencies": [
+    "frontend",
+    "http"
+  ],
   "documentation": "https://github.com/Alexius30/ha-ui-core-alexius30",
   "integration_type": "service",
   "iot_class": "local_push",
   "issue_tracker": "https://github.com/Alexius30/ha-ui-core-alexius30/issues",
   "requirements": [],
-  "version": "0.1.0b2"
+  "version": "0.1.0b3"
 }

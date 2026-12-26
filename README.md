@@ -49,3 +49,20 @@ Beispiel: 0.1.0b9 → 0.1.0b10. Eine höhere Version im Manifest hat Vorrang.
 Für den Wechsel auf stabil explizit 0.1.0 setzen. Vorabversionen in HACS aktivieren.
 Die Automatik benötigt Schreibrechte für Tags und bei automatischer Erhöhung für main.
 Bei parallelen Änderungen schützt ein nicht erzwungener, atomarer Push vor Überschreiben.
+
+## Katalog in Home Assistant
+
+Nach Einrichtung und Neustart erscheint **UI Core · Alexius30** für Administratoren
+in der Seitenleiste. Die Standalone-Seite bleibt unter /ha-ui-core-alexius30/index.html
+erreichbar. Sie enthält nur Beispieldaten. Beim Entfernen verschwindet das Panel,
+die statischen Ressourcen bleiben bis zum Neustart erreichbar.
+
+API v1 ab 0.1.0b3 enthält zusätzlich:
+
+- chart(title, points, unit) für gleichmäßig verteilte Werte mit label und value,
+  per Maus, Tastatur und Touch auswählbar.
+- editor(fields, change) für checkbox, number, range und Auswahllisten.
+  change(key, value) erhält valide Änderungen. Speichern bleibt Aufgabe der Integration.
+- notice(level, message) für ok, warning, error und info.
+- searchable(items, render, match, placeholder) mit root, search und refresh().
+  match(item, query) erhält den Suchbegriff in Kleinbuchstaben.
