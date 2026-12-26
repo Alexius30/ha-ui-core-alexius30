@@ -1,4 +1,4 @@
-/** Shared dashboard v1. Consumer supplies routes, series and the local ECharts runtime. */
+/** Shared dashboard v1. Consumer supplies routes and series. */
 export const apiVersion=1;
 export const escape = value => String(value ?? "").replace(/[&<>"']/g, char =>
   ({"&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"})[char]);
@@ -18,9 +18,9 @@ export function section(title, content, description = "", action = "", extra = "
   return '<section class="panel ' + extra + '">' + heading(title, description, action) + content + '</section>';
 }
 export function metric({label, value, unit = "", detail = "", tone = "", glyph = "", missing = false}) {
-  return '<article class="metric ' + (missing ? "muted " : "") + escape(tone) + '"><div class="metric-top">' +
+  return '<article class="metric card ' + (missing ? "muted " : "") + escape(tone) + '"><div class="metric-top">' +
     (glyph ? '<span class="metric-icon">' + icon(glyph) + '</span>' : '') + '<span>' + escape(label) +
-    '</span></div><div class="value">' + escape(value) + (unit ? ' <small>' + escape(unit) + '</small>' : '') +
+    '</span></div><div class="value">' + escape(value ?? "–") + (unit ? ' <small>' + escape(unit) + '</small>' : '') +
     '</div>' + (detail ? '<div class="metric-detail">' + escape(detail) + '</div>' : '') + '</article>';
 }
 

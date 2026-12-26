@@ -1,3 +1,4 @@
+import {metric as metricMarkup} from "./dashboard-v1.mjs";
 export const apiVersion = 1;
 export const number = new Intl.NumberFormat("de-DE");
 export function element(tag, text, cls="") {
@@ -11,12 +12,10 @@ export function card(title) {
   box.append(element("h2",title));
   return box;
 }
-export function metric({label,value,unit="",detail=""}) {
-  const box=card(label);
-  const output=element("strong",value??"–","value");
-  output.append(element("small"," "+unit));
-  box.append(output,element("span",detail,"muted"));
-  return box;
+export function metric(values) {
+  const template=element("template");
+  template.innerHTML=metricMarkup(values);
+  return template.content.firstElementChild;
 }
 export function bar(label,value,max) {
   const row=element("div",null,"bar");
@@ -61,18 +60,18 @@ export const styles=`
 :host{display:block;color-scheme:light;--bg:var(--primary-background-color,#f3f6f9);--paper:var(--card-background-color,#fff);--ink:var(--primary-text-color,#182c40);--sub:var(--secondary-text-color,#53687a);--edge:var(--divider-color,#dce4ec);--accent:var(--primary-color,#007c76);color:var(--ink);background:var(--bg);font:15px/1.45 var(--primary-font-family,system-ui,sans-serif);font-variant-numeric:tabular-nums;min-height:100%;container-type:inline-size}
 :host([dark]){color-scheme:dark;--bg:#101a24;--paper:#192836;--ink:#edf5fa;--sub:#afc3d1;--edge:#344759;--accent:#51d5be}
 *{box-sizing:border-box;min-width:0;overflow-wrap:anywhere}
-main{max-width:1120px;margin:auto;padding:clamp(12px,3cqw,32px);display:grid;gap:16px}
+main.page{container-type:inline-size}main.page,main{max-width:1120px;margin:auto;padding:clamp(12px,3cqw,32px);display:grid;gap:16px}
 .line,.segments{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:16px}
-.card{display:block;background:var(--paper);border:1px solid var(--edge);border-radius:var(--ha-card-border-radius,18px);padding:20px;box-shadow:var(--ha-card-box-shadow,0 2px 6px #1231)}
+.card,.panel,.metric,.plant-card,.chart-panel{display:block;min-width:0;background:var(--paper);border:1px solid var(--edge);border-radius:var(--ha-card-border-radius,18px);padding:20px;box-shadow:var(--ha-card-box-shadow,0 2px 6px #1231)}
 h1,h2{margin:0;letter-spacing:-.025em}h1{font-size:clamp(23px,4cqw,32px)}h2{font-size:17px;margin-bottom:14px}
-.value{display:block;font-size:clamp(24px,3cqw,34px);letter-spacing:-.04em}
+.metric-top{display:flex;align-items:center;gap:10px;font-weight:600}.metric-detail{color:var(--sub);font-size:13px}.value{display:block;font-size:clamp(24px,3cqw,34px);letter-spacing:-.04em}
 small,.muted{color:var(--sub);font-size:13px;font-weight:450;letter-spacing:normal}
 button,select,input{font:inherit;color:inherit;min-height:44px;background:var(--paper);border:1px solid var(--edge);border-radius:11px;padding:8px 13px;max-width:100%}
 button,select{cursor:pointer}button:disabled{opacity:.5;cursor:default}
 button:hover:not(:disabled),button[aria-pressed=true]{background:color-mix(in srgb,var(--accent) 12%,var(--paper));border-color:var(--accent)}
 :focus-visible{outline:3px solid var(--accent);outline-offset:2px}
-.segments{justify-content:start;gap:6px}.bar{display:grid;grid-template-columns:1fr auto;gap:6px;margin:14px 0}
+.page #main-navigation button{display:inline-flex;align-items:center;gap:4px;color:var(--ink);background:var(--paper);border:1px solid var(--edge);font:inherit;border-radius:11px;padding:8px 13px}.page #main-navigation button:is(:hover,[aria-pressed=true]){background:color-mix(in srgb,var(--accent) 12%,var(--paper));border-color:var(--accent)}.view{display:grid;gap:var(--space)}.segments{justify-content:start;gap:6px}.bar{display:grid;grid-template-columns:1fr auto;gap:6px;margin:14px 0}
 progress{grid-column:1/-1;width:100%;height:8px;border:0;border-radius:8px;overflow:hidden;accent-color:var(--accent);background:var(--edge)}
 progress::-webkit-progress-bar{background:var(--edge)}progress::-webkit-progress-value{background:var(--accent);border-radius:8px}
 .item{border-top:1px solid var(--edge);padding:12px 0}.item>div{flex:1 1 200px}
@@ -83,7 +82,7 @@ input[type=search]{width:100%;margin:14px 0}
 .notice b{color:var(--tone)}.fields{display:grid;gap:12px}.fields label{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.fields label span{flex:1 1 140px}.fields input{accent-color:var(--accent)}
 .plot{width:100%;height:160px;color:var(--accent);display:block}.plot line{stroke:var(--edge)}.plot polyline{stroke:currentColor;stroke-width:2.5;fill:none;vector-effect:non-scaling-stroke}.scrub{width:100%;accent-color:var(--accent);padding:0}.axis{display:flex;justify-content:space-between}.menu{border:0;background:transparent;font-size:22px}
 :host([panel]){min-height:0;display:block;overflow:auto;height:100%;padding-bottom:env(safe-area-inset-bottom)}
-@container(max-width:540px){.card{padding:14px}.grid,main{gap:10px}button,select{padding:8px 10px;font-size:14px}}
+@container(max-width:540px){.card,.panel,.metric,.plant-card,.chart-panel{padding:14px}.grid,main{gap:10px}button,select{padding:8px 10px;font-size:14px}}
 `;
 
 export function mount(host,title) {
