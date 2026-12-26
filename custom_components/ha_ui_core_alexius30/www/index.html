@@ -1,0 +1,16 @@
+<!doctype html><html lang="de"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UI Core · Alexius30</title><body style="margin:0">
+<alexius30-catalog>Komponentenkatalog konnte noch nicht geladen werden.</alexius30-catalog>
+<script type="module">
+import {mount,element,metric,card,bar,segments} from "./v1.js";
+const main=mount(document.querySelector("alexius30-catalog"),"UI Core · Alexius30");
+const grid=element("div",null,"grid"), demo=card("Auslastung");
+const examples=[["PV-Produktion",2840,3900,"W"],["Datenbankspeicher",5566,10000,"MB"]];
+function show(i){
+  const [label,value,max,unit]=examples[i];
+  demo.replaceChildren(demo.firstChild,bar(label+" · "+unit,value,max));
+}
+grid.append(...examples.map(([label,value,max,unit])=>metric({label,value,unit,detail:Math.round(value/max*100)+" %"})));
+main.append(element("span","Komponentenkatalog · API v1 · Beispieldaten","muted"),grid,segments(["PV","Speicher"],show),demo);
+show(0);
+</script></body></html>
