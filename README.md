@@ -110,3 +110,14 @@ Integration liefert Messwerte. UI Core lädt ECharts bei Bedarf aus vendor/.
 ## Gemeinsamer Seitenaufbau
 
 application.mjs stellt den Seitenrahmen, die Navigation, den Inhaltsbereich und die Statusmeldung bereit. pages enthält je Seite eine eindeutige ID, den Namen und das Icon. change erhält die gewählte ID. energy.mjs und storage.mjs werden nur von der jeweiligen Integration geladen. Änderungen an gemeinsamem Layout, Karten und Navigation in application.mjs, v1.js und dashboard-v1.mjs pflegen.
+
+### Betriebsdiagnose und Freigabe
+
+Fatal kennzeichnet Systemrisiken wie eine erkannte Anmeldeschleife, den Ausfall
+einer Integration oder eine Gefährdung des HA-Servers. Ein einzelner fehlender
+Zugriff ist kein Nachweis einer IP-Sperre. Bei abgewiesenem Zugriff werden
+weitere automatische Abrufe der betroffenen Ansicht unterbunden.
+
+Nach erfolgreicher Main-Prüfung übernimmt release.yml die geprüfte Version.
+Der Lauf prüft Veröffentlichung, Vorabstatus und Tag-Ziel. Bei Unterbrechung
+den Veröffentlichungslauf erneut starten. Bestehende Tags bleiben unverändert.

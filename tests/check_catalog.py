@@ -35,9 +35,10 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright()
     assert "8:00" in page.locator("output").inner_text()
     page.evaluate("""async()=>{
       const {logView}=await import("/logs.js");
-      const hass={callWS:async q=>({total:q.search?0:1,page:0,stats:{root:1},days:[[172800,1]],settings:{days:30,capacity:1000,mb:20,persist:true,level:"info",group:true},entries:q.search?[]:[{first:1,last:2,source:"ha_timeseries_storage",level:"error",message:"Datenbankfehler",count:2,id:"1",code:"db.connection",chain:[]}]})};
+      const hass={callWS:async q=>({total:q.search?0:1,page:0,stats:{root:1,fatal:1},days:[[172800,1]],settings:{days:30,capacity:1000,mb:20,persist:true,level:"info",group:true},entries:q.search?[]:[{first:1,last:2,source:"ha_timeseries_storage",level:"fatal",message:"Datenbankfehler",count:2,id:"1",code:"db.connection",chain:[]}]})};
       document.querySelector("alexius30-catalog").shadowRoot.querySelector("main").replaceChildren(logView(hass));
     }""")
+    page.get_by_text("offene Systemrisiken",exact=False).wait_for(timeout=3000)
     page.locator("summary").click(timeout=3000)
     assert "db.connection" in page.locator("details").inner_text()
     page.get_by_role("searchbox").fill("unbekannt")

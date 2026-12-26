@@ -11,8 +11,6 @@ permissions:
 jobs:
   static-checks:
     runs-on: ubuntu-latest
-    outputs:
-      version: ${{ steps.plan.outputs.version }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -53,44 +51,13 @@ jobs:
           category: integration
           ignore: brands description images license topics
 
-  publish-release:
-    name: Publish Marketplace version
-    needs: static-checks
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-    permissions:
-      contents: write
-    runs-on: ubuntu-latest
-    env:
-      VERSION: ${{ needs.static-checks.outputs.version }}
-      GH_TOKEN: ${{ github.token }}
-    steps:
-      - uses: actions/checkout@v6
+      - name: Save tested version
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        run: echo "${{ steps.plan.outputs.version }}" > tested-version.txt
+      - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         with:
-          fetch-depth: 0
-      - name: Publish validated version
-        run: |
-          set -euo pipefail
-          python -m pip install packaging
-          python .github/version.py "$VERSION"
-          if ! git diff --quiet; then
-            git config user.name 'github-actions[bot]'
-            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-            git add custom_components/*/manifest.json
-            git commit -m "Release $VERSION" -m "Source: $GITHUB_SHA"
-          fi
-          if git show-ref --verify --quiet "refs/tags/$VERSION"; then
-            target=$(git rev-list -1 "$VERSION")
-            if [[ "$target" != "$GITHUB_SHA" ]]; then
-              git log -1 --format=%B "$target" | grep -Fx "Source: $GITHUB_SHA"
-              git diff --exit-code "$target" HEAD
-            fi
-            if gh release view "$VERSION" >/dev/null 2>&1; then exit 0; fi
-          else
-            target=$(git rev-parse HEAD)
-            git tag "$VERSION" "$target"
-            git push --atomic origin HEAD:refs/heads/main "refs/tags/$VERSION"
-          fi
-          name=$(python -c 'import json,glob; print(json.load(open(glob.glob("custom_components/*/manifest.json")[0]))["name"])')
-          args=("$VERSION" --verify-tag --title "$name $VERSION" --generate-notes)
-          if [[ "$VERSION" =~ (a|b|rc)[0-9]+$ ]]; then args+=(--prerelease); fi
-          gh release create "${args[@]}"
+          name: tested-version
+          path: tested-version.txt
+          overwrite: true
+          if-no-files-found: error

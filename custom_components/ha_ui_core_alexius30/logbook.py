@@ -6,11 +6,19 @@ from time import time
 from uuid import uuid4
 
 DEFAULT = dict(days=30, mb=20, capacity=1000, level="info", persist=True, group=True)
-LEVELS = ("debug", "info", "warning", "error", "critical")
+LEVELS = ("debug", "info", "warning", "error", "critical", "fatal")
 TEXT = {
-    "ha_ui_core_alexius30": {"core.started": "Logcenter gestartet",
+    "ha_ui_core_alexius30": {"archive.failed": "Logarchiv nicht lesbar – RAM-Betrieb",
+                             "core.started": "Logcenter gestartet",
                              "settings.saved": "Protokolleinstellungen gespeichert"},
-    "ha_timeseries_storage": {"config.saved": "Konfiguration gespeichert",
+    "ha_timeseries_storage": {"storage.started": "Timeseries gestartet",
+                              "filters.changed": "Filter geändert",
+                              "groups.changed": "Gruppen oder Kategorien geändert",
+                              "entities.new": "Neue Entitäten erkannt",
+                              "config.conflict": "Intervallkonflikt",
+                              "ui.failed": "Darstellung fehlgeschlagen",
+                              "startup.failed": "Integrationsstart abgebrochen – Konfiguration prüfen",
+                              "config.saved": "Konfiguration gespeichert",
                               "config.invalid": "Konfigurationsprüfung fehlgeschlagen",
                               "config.failed": "Konfigurationszugriff fehlgeschlagen",
                               "db.connection": "Datenbankverbindung unterbrochen",
@@ -19,6 +27,15 @@ TEXT = {
                           "storage.failed": "Energiespeicherung fehlgeschlagen",
                           "charging.check": "Automatikprüfung fehlgeschlagen"},
 }
+
+
+FATAL = {
+    "auth.retry_blocked": "Anmeldeschleife gestoppt – Gefahr einer IP-Sperre",
+    "integration.crash": "Integration ausgefallen",
+    "server.risk": "Betrieb von Home Assistant gefährdet",
+}
+for codes in TEXT.values():
+    codes.update(FATAL)
 
 
 def validate(settings):
@@ -61,6 +78,8 @@ class Journal:
             del self.index[identity]
 
     def emit(self, source, code, level="info", *, cause=None, resolved=False):
+        if code in FATAL:
+            level = "fatal"
         if code not in TEXT.get(source, {}) or level not in LEVELS:
             return None
         self.prune()
@@ -104,6 +123,8 @@ class Journal:
                     or (active and not incident)
                     or search not in f"{src} {code} {message} {row['id']}".casefold()):
                 continue
+            if incident and row["level"] == "fatal":
+                stats["fatal"] += 1
             if incident:
                 stats["dependent" if row["cause"] else "root"] += 1
             if row["level"] not in ("debug", "info"):

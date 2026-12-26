@@ -49,3 +49,19 @@ class JournalTest(unittest.TestCase):
         self.assertEqual(self.j.query()["total"],0)
         with self.assertRaises(ValueError):
             logs.validate(dict(logs.DEFAULT,days=-1))
+
+class FatalTest(unittest.TestCase):
+    def test_fatal(self):
+        journal = logs.Journal()
+        journal.settings["level"] = "fatal"
+        self.assertIsNone(journal.emit(TS, "config.failed", "error"))
+        journal.emit(TS, "startup.failed", "fatal")
+        self.assertEqual(journal.query()["stats"]["fatal"], 1)
+        journal.emit(TS, "startup.failed", "fatal", resolved=True)
+        self.assertEqual(journal.query(active=True)["total"], 0)
+
+    def test_system_risk_cannot_be_downgraded(self):
+        journal = logs.Journal()
+        for code in logs.FATAL:
+            journal.emit(EM, code, "info")
+        self.assertEqual(journal.query(level="fatal")["total"], 3)

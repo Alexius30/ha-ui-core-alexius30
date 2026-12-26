@@ -1,0 +1,68 @@
+name: Publish Marketplace version
+on:
+  workflow_run:
+    workflows: ["Validate integration"]
+    types: [completed]
+    branches: [main]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish-release:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: tested-version
+          github-token: ${{ github.token }}
+          run-id: ${{ github.event.workflow_run.id }}
+          path: ${{ runner.temp }}/version
+      - name: Publish and verify tested version
+        run: |
+          set -euo pipefail
+          VERSION=$(cat "$RUNNER_TEMP/version/tested-version.txt")
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+((a|b|rc)[0-9]+)?$ ]]
+          git merge-base --is-ancestor "$SOURCE_SHA" origin/main
+          python -m pip install packaging
+          python .github/version.py "$VERSION"
+          if ! git diff --quiet; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git add custom_components/*/manifest.json
+            git commit -m "Release $VERSION" -m "Source: $SOURCE_SHA"
+          fi
+          if git show-ref --verify --quiet "refs/tags/$VERSION"; then
+            target=$(git rev-list -1 "$VERSION")
+            if [[ "$target" != "$SOURCE_SHA" ]]; then
+              git log -1 --format=%B "$target" | grep -Fx "Source: $SOURCE_SHA"
+              git diff --exit-code "$target" HEAD
+            fi
+          else
+            target=$(git rev-parse HEAD)
+            git tag "$VERSION" "$target"
+            git push --atomic origin HEAD:refs/heads/main "refs/tags/$VERSION"
+          fi
+          name=$(python -c 'import json,glob; print(json.load(open(glob.glob("custom_components/*/manifest.json")[0]))["name"])')
+          args=("$VERSION" --verify-tag --title "$name $VERSION" --generate-notes)
+          if [[ "$VERSION" =~ (a|b|rc)[0-9]+$ ]]; then args+=(--prerelease); fi
+          if ! gh release view "$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "${args[@]}" --repo "$GITHUB_REPOSITORY"
+          fi
+          expected=false
+          if [[ "$VERSION" =~ (a|b|rc)[0-9]+$ ]]; then expected=true; fi
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$VERSION" |
+            jq -e --arg v "$VERSION" --argjson pre "$expected" '
+              .tag_name == $v and .draft == false and .published_at != null and .prerelease == $pre and .html_url != null'
+          [[ "$(git ls-remote origin "refs/tags/$VERSION" | cut -f1)" == "$target" ]]
+          echo "https://github.com/$GITHUB_REPOSITORY/releases/tag/$VERSION" >> "$GITHUB_STEP_SUMMARY"

@@ -103,10 +103,10 @@ export function mount(host,title) {
 }
 
 export function notice(level,message){
-  const [tone,label]=({ok:["ok","Aktiv"],warning:["warn","Hinweis"],error:["bad","Fehler"]})[level]??["accent","Info"];
+  const [tone,label]=({ok:["ok","Aktiv"],warning:["warn","Hinweis"],error:["bad","Fehler"],critical:["bad","Kritisch"],fatal:["bad","⚠ FATAL"]})[level]??["accent","Info"];
   const row=element("div",null,"notice");
   row.style.setProperty("--tone","var(--"+tone+")");
-  row.setAttribute("role",level==="error"?"alert":"status");
+  row.setAttribute("role",["error","critical","fatal"].includes(level)?"alert":"status");
   row.append(element("b",label),element("span",message));
   return row;
 }
