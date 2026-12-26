@@ -1,4 +1,4 @@
-import {application} from "./application.mjs";
+import {application,leaveDialog} from "./application.mjs";
 import {mountSharedLogs} from "./ui-core-adapter.mjs";
 import {journal} from "./journal.mjs";
 /* HA Energy Manager — shared shell and view controller */
@@ -726,7 +726,7 @@ class HaEnergyManagerPanel extends HTMLElement {
 
   async _navigate(page, settingsPage) {
     if (!pages.some(p=>p[0]===page) || this._busy) return;
-    if(this._dirty&&page!=="settings")this._showSaveStatus("Ungespeicherte Einstellungen bleiben im Entwurf.");
+    if(this._dirty&&this._page==="settings"&&page!==this._page&&!this._confirmed){this._shell.select(this._page);return leaveDialog(this._shell.main,async()=>{await this._saveConfig();return !this._dirty},()=>{this._draft=structuredClone(this._config);this._dirty=false;this._clearDraft()},()=>{this._confirmed=true;this._navigate(page,settingsPage);this._confirmed=false})}
     if(page==="settings"&&settingsPage) this._settingsPage=settingsPage;
     if(page!==this._page){this._resetReadScope();clearTimeout(this._evTimer);this._evTimer=null;this._evSignature=null;}
     this._page=page;

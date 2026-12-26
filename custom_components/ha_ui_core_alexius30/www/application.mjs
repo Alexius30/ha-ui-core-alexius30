@@ -7,7 +7,7 @@ export function application(host,{title,pages,active=pages[0]?.[0],change,extraS
   const main=mount(host,title);
   main.classList.add("page");
   main.querySelector("h1").id="dashboard-title";
-  if(extraStyles) main.before(el("style",extraStyles));
+  main.before(el("style",extraStyles+sharedStyles));
   const nav=segments(pages.map(p=>p[1]),i=>{
     const id=pages[i][0];
     select(id);
@@ -36,4 +36,38 @@ export function application(host,{title,pages,active=pages[0]?.[0],change,extraS
   select(active);
   main.append(nav,content,status);
   return {main,nav,content,select};
+}
+
+const sharedStyles = `
+main.page .card,main.page fieldset,main.page form{border:1px solid var(--edge,var(--divider-color,#8896aa66));border-radius:16px;padding:clamp(10px,2cqw,18px)}
+main.page :is(select,input:not([type=checkbox],[type=radio],[type=color]),button){border-radius:10px;min-height:36px;max-width:100%;font:inherit}
+main.page :is(select,input,button):focus-visible{outline:3px solid var(--primary-color,#168bab);outline-offset:2px}
+main.page :is(input,select){border:1px solid color-mix(in srgb,currentColor 30%,transparent);padding:7px 10px}
+main.page input[type=checkbox]{accent-color:var(--primary-color,#148575);width:18px;height:18px}
+main.page .item{border:1px solid var(--edge);background:color-mix(in srgb,var(--accent) 4%,var(--paper));border-radius:13px;padding:10px;margin-block:7px}
+main.page .item p{margin:2px 0;font-size:13px}
+main.page .filter-row>div:first-of-type{flex:1 1 200px}
+main.page .filter-row button{font-size:13px;font-weight:650;padding:7px 10px;color:inherit;background:color-mix(in srgb,var(--tone) 14%,transparent);border:1px solid var(--tone)}
+main.page .filter-row button[aria-pressed=true]{background:var(--tone);color:white}
+main.page .profile{font-size:13px;max-width:min(100%,260px);background:color-mix(in srgb,#4999ed 15%,var(--paper));color:inherit}
+main.page form,main.page .editor{display:grid;gap:12px;background:var(--paper);border-left:4px solid var(--accent)}
+main.page dialog{color:inherit;background:var(--paper,var(--card-background-color));border:1px solid var(--edge);border-radius:18px;max-width:min(440px,92vw);box-shadow:0 12px 40px #0004}
+main.page dialog::backdrop{background:#07142588}
+main.page dialog button{display:block;width:100%;margin-top:10px}
+main.page .comparison{display:grid;gap:6px;padding:10px;background:var(--bg);border-radius:12px}
+main.page .comparison meter{width:100%;height:18px}
+@container(max-width:520px){main.page .filter-row{gap:6px}main.page .profile{flex:1 0 100%;max-width:100%}}
+`;
+
+export function leaveDialog(main,save,discard,proceed){
+  if(main.querySelector("dialog[open]"))return;
+  const dialog=el("dialog");
+  dialog.append(el("h2","Ungespeicherte Änderungen"),el("p","Möchtest du die Änderungen vor dem Wechsel speichern?"));
+  for(const [name,fn] of [["Speichern und wechseln",save],["Änderungen verwerfen",discard],["Entwurf behalten und wechseln",proceed],["Weiter bearbeiten",null]]){
+    const button=el("button",name);
+    button.onclick=async()=>{dialog.close();if(fn&&await fn()!==false&&fn!==proceed)proceed()};
+    dialog.append(button);
+  }
+  dialog.onclose=()=>dialog.remove();
+  main.append(dialog);dialog.showModal();
 }
