@@ -5,12 +5,12 @@ import {
   selection,
   reorder,
   conditions,
-  compare,binaryActions,
+  binaryActions,
   colors,
   icons,
 } from "./components.js";
 // The server owns rule evaluation, validation and persistence. No state subscriptions.
-export function configure(host, ui, {title,pages,fields,states,requestData,source,reportFailure}) {
+export function configure(host, ui, {title,pages,fields,states,classNames={},requestData,source,reportFailure}) {
   const { element: el, card, metric, searchable, notice } = ui;
 
   let selected = {},
@@ -53,7 +53,7 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
     onlyNew = false,
     filter = "",
     listPosition = null;
-  const banner = el("div"),
+  const banner = el("div",null,"storage-status"),
     actions = el("div"),
     content = el("div", null, "fields");
   const {main,nav,select:markPage,content:body}=application(host,{title,pages,change(id){
@@ -63,7 +63,7 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
     }
     if(dirty&&page!==id){
       markPage(page);
-      leaveDialog(main,()=>request("save"),()=>{clearTimeout(timer);generation++;dirty=false;cfg=structuredClone(baseline);data.results=original;save.disabled=true;flash("Entwurf verworfen")},go);
+      leaveDialog(main,()=>request("save"),()=>{clearTimeout(timer);generation++;dirty=false;cfg=structuredClone(baseline);data.config=baseline;data.results=original;save.disabled=true;flash("Entwurf verworfen")},go);
     }else if(page!==id)go();
   }});
   const preview = button("Vorschau prüfen", () => request("preview"));
@@ -72,7 +72,26 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
     if (!dirty || confirm("Ungespeicherte Änderungen verwerfen?"))
       request("read");
   });
-  body.append(banner, actions, content);
+  const heading=main.querySelector("h1");
+  const brand=el("div",null,"brand");
+  heading.before(brand);
+  brand.append(icon("database","#2394f5"),heading);
+  const strip=el("div",null,"draft-strip");
+  let refreshFilters;
+  body.append(banner, actions, content,strip);
+  save.classList.add("primary-action");
+  const caption=(label,node)=>{
+    const wrap=el("label",label);
+    wrap.append(node);
+    return wrap;
+  };
+  const number=new Intl.NumberFormat("de-AT",{maximumFractionDigits:2});
+  const timed=r=>r?.seconds?86400/r.seconds:0;
+  function daily(r,profiles){
+    if(!r)return "–";
+    if(!r.seconds)return r.status==="included"?"ereignisabhängig":"0";
+    return number.format(timed(r))+(profiles.get(r.group)?.mode==="combined"?" (Zeitanteil)":"");
+  }
   const flash = (message, level = "info") =>
     banner.replaceChildren(notice(level, message));
   let timer,generation=0,pendingRequest=null;
@@ -83,7 +102,7 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
   function changed(refresh=true){
     dirty=true;save.disabled=false;generation++;
     clearTimeout(timer);
-    flash("Ungespeicherte Änderungen","warning");
+    strip.textContent="Ungespeicherte Änderungen · Vorschau ausstehend";
     timer=setTimeout(()=>request("preview"),400);
   }
   function render() {
@@ -109,6 +128,7 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
   async function request(action,reviewed,filters) {
     clearTimeout(timer);
     const token=generation;
+
     if(pendingRequest){
       await pendingRequest.catch(()=>{});
       if(token!==generation||pendingRequest)return false;
@@ -121,11 +141,16 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
       content.querySelector("form:invalid").reportValidity();return false;
     }
     if(!previewing)main.inert=true;
-    banner.textContent=previewing?"Vorschau wird aktualisiert …":"Laden …";
+    if(!data)banner.textContent="Laden …";
     try{
       pendingRequest=Promise.resolve(requestData(action,structuredClone(cfg),data?.revision,reviewed,filters));
       const response=await pendingRequest;
       if(token!==generation)return false;
+      const sameInventory=data && (response.rows===data.rows ||
+        (!response.inventory_id && page===2 && response.rows.length===data.rows.length &&
+          response.rows.every((r,i)=>r.entity===data.rows[i].entity)));
+      const anchor=page===2 && previewing ? [...content.querySelectorAll(".filter-row")].find(node=>node.getBoundingClientRect().top>=0):null;
+      const offset=anchor?.getBoundingClientRect().top;
       data=response;
       if(!previewing)cfg=structuredClone(data.config);
       if(action==="import")dirty=true;
@@ -151,9 +176,19 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
             : "Konfigurationsbetrieb · keine aktive Aufzeichnung.",
       );
       if(data.summary)flash(data.summary+" · Noch nicht gespeichert","warning");
-      if(previewing && (content.querySelector(".inline-edit") || page===3&&content.querySelector("form:focus-within"))) {
+      if(previewing && page===2 && sameInventory && refreshFilters){
+        refreshFilters();
+        showComparison();
+      }else if(previewing && (content.querySelector(".inline-edit") || page===3&&content.querySelector("form:focus-within"))) {
         showComparison();
       } else render();
+      if(anchor?.isConnected){
+        const delta=anchor.getBoundingClientRect().top-offset;
+        if(delta){
+          if(host.scrollHeight>host.clientHeight)host.scrollTop+=delta;
+          else window.scrollBy(0,delta);
+        }
+      }
       return true;
     } catch (error) {
       if(token!==generation)return false;
@@ -168,77 +203,54 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
     }
   }
   function showComparison(){
-    content.querySelector("[data-comparison]")?.remove();
+    strip.replaceChildren();
     if(!dirty||!original)return;
-      const diff = card("Änderungsvorschau");
-      const entries = Object.entries(data.results);
-      const activeProfiles=new Map(cfg.groups.map(g=>[g.id,g]));
-      const oldProfiles=new Map(baseline.groups.map(g=>[g.id,g]));
-      const delta = entries.filter(
-        ([key, r]) =>
-          JSON.stringify([
-            r.status,
-            r.seconds,
-            r.group,
-            activeProfiles.get(r.group),
-          ]) !==
-          JSON.stringify([
-            original[key]?.status,
-            original[key]?.seconds,
-            original[key]?.group,
-            oldProfiles.get(original[key]?.group),
-          ]),
-      );
-      const volume = (results) =>
-        Math.round(
-          Object.values(results).reduce(
-            (sum, r) => sum + (r.seconds ? 86400 / r.seconds : 0),
-            0,
-          ),
-        );
-      diff.append(
-        text(
-          delta.length +
-            " betroffene Entitäten · " +
-            delta.filter(
-              ([k, r]) =>
-                r.status === "included" && original[k]?.status !== "included",
-            ).length +
-            " neue Freigaben · " +
-            delta.filter(([k,r]) => r.status === "excluded" && original[k]?.status!=="excluded").length +
-            " neue Ausschlüsse",
-        ),
-        text("Messpunkte pro Tag · nur Zeitanteil"),
-        compare(volume(original), volume(data.results)),
-      );
-      if (delta.length) {
-        const detail = el("details");
-        detail.append(
-          el("summary", "Änderungen anzeigen"),
-          searchable(
-            delta,
-            ([k, r]) =>
-              text(
-                k +
-                  " · " +
-                  (original[k]?.seconds || states[original[k]?.status] || "–") +
-                  " → " +
-                  (r.seconds || states[r.status]),
-              ),
-            ([k], q) => k.includes(q),
-          ).root,
-        );
-        diff.append(detail);
-      }
-      diff.dataset.comparison="true";content.prepend(diff);
+    const profiles=c=>new Map(c.groups.map(g=>[g.id,g]));
+    const before=profiles(baseline),after=profiles(data.config);
+    const key=r=>JSON.stringify([r.field,r.value]);
+    const old=new Map(baseline.rules.map(r=>[key(r),r]));
+    const changedKeys=new Set();
+    for(const r of data.config.rules){
+      const k=key(r),prev=old.get(k);
+      if(prev?.action!==r.action||prev?.group!==r.group)changedKeys.add(k);
+      old.delete(k);
     }
+    for(const k of old.keys())changedKeys.add(k);
+    const touched=(rules)=>rules.map(r=>changedKeys.has(key(r)));
+    const was=touched(baseline.rules),now=touched(data.config.rules);
+    const updated=new Set([...after].filter(([id,g])=>JSON.stringify(g)!==JSON.stringify(before.get(id))).map(([id])=>id));
+    const delta=[];
+    let from=0,to=0,impact=0,excluded=0;
+    for(const [id,r] of Object.entries(data.results)){
+      const prev=original[id];
+      from+=timed(prev);to+=timed(r);
+      const effective=prev?.status!==r.status||prev?.seconds!==r.seconds||prev?.group!==r.group||updated.has(r.group);
+      if(effective)impact++;
+      if(r.status==="excluded"&&prev?.status!=="excluded")excluded++;
+      if(effective||r.hits.some(i=>now[i])||prev?.hits.some(i=>was[i]))delta.push(id);
+    }
+    const detail=el("details");
+    const summary=changedKeys.size+" Filter geändert · "+impact+(impact===1?" wirksame Änderung":" wirksame Änderungen");
+    detail.append(el("summary","Änderungsvorschau · "+summary+" · "+excluded+(excluded===1?" neuer Ausschluss":" neue Ausschlüsse")),
+      text("Ø Messpunkte/Tag · Zeitanteil geschätzt: "+number.format(from)+" → "+number.format(to)),
+      text("Ereignisse sind ohne Aufzeichnung nicht messbar. Bereits inaktive Entitäten sparen keine weiteren Messpunkte."));
+    if(delta.length)detail.append(searchable(delta,id=>{
+      const a=original[id],b=data.results[id];
+      return line(el("b",id),text((states[a?.status]||"–")+" → "+states[b.status]),
+        text(daily(a,before)+" → "+daily(b,after)+" / Tag"),
+        text(b.pattern|| (b.winner!=null?fields[data.config.rules[b.winner].field]+" · "+data.config.rules[b.winner].value:"")));
+    },(id,q)=>id.includes(q)).root);
+    strip.append(detail);
+  }
   function draw() {
+    refreshFilters=null;
     content.replaceChildren();
     const known = data.known;
     showComparison();
     const inventory = {...data.inventory, combined:cfg.rules.filter(r=>r.field==="combined").map(r=>r.value)};
     const pending = {};
     for (const key of Object.keys(fields)) {
+      if(page!==0&&key!==field)continue;
       const items=inventory[key] ?? [];
       const seen = new Set(known?.[key] || []);
       pending[key] = new Set(known && key!=="combined" ? items.filter((id) => !seen.has(id)) : []);
@@ -246,41 +258,41 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
 
     const rows = new Map(data.rows.map((row) => [row.entity, row]));
     const title = (key, id) =>
-      key === "entity" ? rows.get(id)?.name || id : data.names[key]?.[id] || id;
+      key === "device_class" ? classNames[id]||id : key === "entity" ? rows.get(id)?.name || id : data.names[key]?.[id] || id;
     const section = (name) => {
       const box = card(name);
       content.append(box);
       return box;
     };
-    const navigate = (key, fresh = false) => {
+    const navigate = (key, fresh = false, status="") => {
+      query="";listPosition=null;
       field = key;
       onlyNew = fresh;
-      filter = "";
+      filter = status;
       nav.querySelector('[data-page="2"]')?.click();
     };
     if (page === 0) {
-      const grid = el("div", null, "grid"),
-        stats = Object.values(data.results);
-      const tile = metric({
-        label: "Neue Entitäten",
-        value: pending.entity.size,
-        detail: known ? "Seit der Bestandsprüfung" : "Erstbestand offen",
-      });
-      tile.append(button("Neue prüfen", () => navigate("entity", !!known)));
-      grid.append(
-        tile,
-        metric({
-          label: "Entitäten im Bestand",
-          value: rows.size,
-          detail: "Aktuell in HA mit Zustand",
-        }),
-        metric({
-          label: "Freigegeben",
-          value: stats.filter((r) => r.status === "included").length,
-          detail: "Filtervorschau",
-        }),
-      );
+      const grid=el("div",null,"action-grid"),counts=new Map();
+      for(const r of Object.values(data.results))counts.set(r.status,(counts.get(r.status)||0)+1);
+      const tile=(status,label,detail,glyph,color,n=counts.get(status)||0)=>{
+        const node=button("",()=>navigate("entity",status==="new",status==="new"?"":status));
+        node.className="metric card";
+        node.style.setProperty("--tone",color);
+        node.append(icon(glyph,color),...metric({label,value:number.format(n),detail}).childNodes);
+        grid.append(node);
+      };
+      tile("included","Freigegeben","Für die Aufzeichnung vorgesehen","check-circle","#24aa70");
+      tile("excluded","Ausgeschlossen","Durch Filter gesperrt","cancel","#e25362");
+      tile("unselected","Zu prüfen","Ohne wirksame Zuordnung","magnify","#e8a223");
+      tile("conflict","Intervallkonflikte","Widersprüchliche Profile","alert","#338eed");
+      tile("","Alle Entitäten","Aktueller HA-Bestand","database","#3988ce",rows.size);
+      if(known)tile("new","Neue Entitäten","Seit der Bestandsprüfung","plus-circle","#9679db",pending.entity.size);
       content.append(grid);
+      const reviewButton=button("Entitäten prüfen",()=>navigate("entity",false,"unselected"));
+      reviewButton.className="primary-action";
+      const reviewLine=line(line(icon("alert","#e8a223"),el("b",(counts.get("unselected")||0)+" Entitäten ohne Zuordnung")),reviewButton);
+      reviewLine.classList.add("item");
+      if(counts.get("unselected"))content.append(reviewLine);
       const info = section("Wichtige Hinweise");
       info.append(
         notice(
@@ -288,7 +300,7 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
           "Keine Datenbank verbunden. Filter und Intervalle werden ausschließlich simuliert.",
         ),
       );
-      const conflicts = stats.filter((r) => r.status === "conflict").length;
+      const conflicts = counts.get("conflict");
       if (conflicts)
         info.append(
           notice("error", conflicts + " Intervallkonflikte. Filter prüfen."),
@@ -305,9 +317,11 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
         accept.disabled = dirty;
         info.append(accept);
       }
-      const review = section("Bestand überprüfen");
+      const review=el("details",null,"card");
+      review.append(el("summary","Bestand nach Merkmalen"));
+      content.append(review);
       for (const [key, label] of Object.entries(fields))
-        review.append(
+        if(inventory[key]?.length)review.append(
           line(
             text(label + " · " + (inventory[key] ?? []).length),
             button(known ? pending[key].size + " neu · " + label : label, () =>
@@ -421,9 +435,11 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
     if (page === 4) {
       const groups = section("Speicherprofile");
       const categories = el("div",null,"fields");
-      groups.append(categories);
+      groups.append(text("Ein Profil legt fest, wann zugeordnete Entitäten gespeichert werden."));
       function edit(old, group, anchor=host.shadowRoot.activeElement) {
-        content.querySelector(".inline-edit")?.remove();
+        const open=content.querySelector(".inline-edit");
+        if(open&&!confirm("Offenen Editor verwerfen?"))return;
+        open?.remove();
         const model = old
           ? { ...old }
           : {
@@ -435,7 +451,7 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
                     minimum: 0,
                     threshold: 1,
                     active: true,
-                    category: cfg.categories[0]?.id || "",
+                    category: "",
                   }
                 : {}),
             };
@@ -444,33 +460,41 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
         name.required = true;
         name.maxLength = 255;
         const title = el("h2", group ? "Speicherprofil" : "Kategorie");
-        form.append(title, name, appearance(model));
+        const design=el("details");
+        design.append(el("summary","Symbol und Farbe"),appearance(model));
+        form.append(title, caption(group?"Profilname":"Kategoriename",name), design);
         if (group) {
           const cat = select(
             "Kategorie",
             [
-              ["", "Sonstige"],
+              ...(cfg.categories.some(c=>c.name==="Sonstige")?[]:[["", "Sonstige"]]),
               ...cfg.categories.map((c) => [c.id, c.name]),
             ],
-            model.category,
+            model.category||cfg.categories.find(c=>c.name==="Sonstige")?.id||"",
           );
           cat.required = false;
+          form.resolveCategory=()=>{
+            if(cat.value!=="@new")return cat.value;
+            const c={...freshModel(),name:cat.selectedOptions[0].text};
+            cfg.categories.push(c);
+            return c.id;
+          };
           cat.onchange = () => (model.category = cat.value);
           const mode = select(
             "Aufzeichnungsstrategie",
             Object.entries(modes),
             model.mode,
           );
-          const settings = el("div", null, "fields"),
+          const settings = el("div", null, "control-panel"),
             forecast = text("");
           const enabled = input("Aktiv", "", "checkbox");
           enabled.checked = model.active;
           const count = input(
             "Entitäten für Prognose",
-            Math.max(1, members(model.id).length),
+            members(model.id).length,
             "number",
           );
-          count.min = 1;
+          count.min = 0;
           function predict() {
             const n = model.active
               ? (count.valueAsNumber * 86400) / model.seconds
@@ -487,7 +511,14 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
                     (model.mode === "combined" ? " · nur Zeitanteil" : "")
                   : "";
           }
+          const explanation=text("");
           function refresh() {
+            explanation.textContent={
+              fixed:"Speichert regelmäßig, auch bei gleichem Wert.",
+              change:"Speichert bei jedem neuen Zustand.",
+              threshold:"Speichert erst ab der angegebenen Differenz.",
+              combined:"Speichert bei ausreichender Änderung, spätestens nach dem Intervall."
+            }[model.mode];
             settings.replaceChildren();
             for (const [key, t] of [
               ["seconds", "Sekunden"],
@@ -527,11 +558,17 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
           };
           refresh();
           form.append(
-            line("Kategorie", cat),
-            mode,
+            line(caption("Gruppierung",cat),button("Neue Kategorie",()=>{
+              const value=prompt("Name der Gruppierung")?.trim();
+              if(!value||value.length>255)return;
+              const found=cfg.categories.find(c=>c.name.toLowerCase()===value.toLowerCase());
+              if(!found){cat.querySelector('option[value="@new"]')?.remove();cat.add(new Option(value,"@new"));cat.value="@new"}
+              else cat.value=found.id;
+            })),
+            el("h3","Aufzeichnung"),caption("Strategie",mode),explanation,
             settings,
             line("Aktiv", enabled),
-            line("Entitäten für Prognose", count),
+            el("h3","Mengenschätzung"),line("Entitäten für Prognose", count),
             forecast,
           );
         }
@@ -549,6 +586,7 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
             return flash("Eindeutigen Namen angeben.", "error");
           if (model.mode === "combined" && model.minimum > model.seconds)
             return flash("Mindestabstand zu groß.", "error");
+          if(group)model.category=form.resolveCategory();
           if(group&&!model.category){
             let fallback=cfg.categories.find(c=>c.name==="Sonstige");
             if(!fallback){fallback={...freshModel(), name:"Sonstige"};cfg.categories.push(fallback)}
@@ -557,7 +595,7 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
           form.remove();
           if (old) Object.assign(old, model);
           else items.push(model);
-          changed();
+          changed();render();
         };
         const submit = el(
           "button",
@@ -573,17 +611,9 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
         (anchor?.closest(".item")||anchor?.parentElement||categories).after(form);
         name.focus();
       }
-      categories.append(
-        button("Neue Kategorie", () => edit(null, false)),
-        reorder(
-          cfg.categories,
-          (c) => c.name,
-          (items) => {
-            cfg.categories = items;
-            changed();
-          },
-        ),
-      );
+      const organize=el("details");
+      organize.append(el("summary","Gruppierung bearbeiten"),categories);
+      categories.append(reorder(cfg.categories,c=>c.name,items=>{cfg.categories=items;changed()}));
       for (const c of cfg.categories)
         categories.append(
           line(
@@ -626,6 +656,8 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
           sort,
         ),
       );
+      if(cfg.categories.length)groups.append(organize);
+      groups.querySelector("button").classList.add("primary-action");
       const category = (g) =>
         cfg.categories.find((c) => c.id === g.category)?.name || "";
       const ordered = [...cfg.groups].sort((a, b) =>
@@ -635,7 +667,10 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
             ? category(a).localeCompare(category(b))
             : a.name.localeCompare(b.name),
       );
-      for(const categoryName of new Set(ordered.map(category))){
+      const categoryNames=sorting==="category"
+        ? cfg.categories.filter(c=>ordered.some(g=>g.category===c.id)).map(c=>c.name)
+        : new Set(ordered.map(category));
+      for(const categoryName of categoryNames){
         groups.append(el("h3",categoryName),searchable(
           ordered.filter(g=>category(g)===categoryName),
           (g) => {
@@ -644,7 +679,7 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
                 "summary",
                 g.name +
                   " · " +
-                  category(g) +
+                  (g.active ? (["fixed","combined"].includes(g.mode)?g.seconds+" s":modes[g.mode]) : "Pausiert") +
                   " · " +
                   members(g.id).length +
                   " Entitäten",
@@ -652,6 +687,9 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
             head.prepend(icon(g.icon, g.color));
             const fixed = ["fixed", "combined"].includes(g.mode);
             const n = Math.round((members(g.id).length * 86400) / g.seconds);
+            const panel=el("div",null,"item");
+            details.className="";
+            panel.append(line(details,button("Bearbeiten",()=>edit(g,true))));
             details.append(
               head,
               text(
@@ -667,11 +705,11 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
                   : "Pausiert",
               ),
               line(
-                button("Bearbeiten", () => edit(g, true)),
+
                 button("Entfernen", () => {
                   if (cfg.rules.some((r) => r.group === g.id))
                     return flash("Profil noch in Verwendung.", "warning");
-                  cfg.groups.splice(cfg.groups.indexOf(g), 1);
+                  cfg.groups.splice(cfg.groups.indexOf(g), 1);panel.remove();
                   changed();
                 }),
               ),
@@ -688,12 +726,15 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
                   details.ontoggle = null;
                 }
               };
-            return details;
+            return panel;
           },
           (g, q) => (g.name + " " + category(g)).toLowerCase().includes(q),
         ).root,
       );
       }
+      const strategies=section("Aufzeichnungsstrategien");
+      strategies.append(text("Fest · Regelmäßig im gewählten Abstand."),text("Änderung · Bei neuem Zustand."),
+        text("Mindeständerung · Ab einer festgelegten Differenz."),text("Kombiniert · Bei Mindeständerung oder nach Ablauf des Intervalls."));
       const suggestions = section("Vorschläge aus HA-Metadaten");
       const proposals = {
         temperature: ["Temperatur", "thermometer", "combined", 300, 0.1],
@@ -722,6 +763,15 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
         const categoryInput=input("Kategorie für "+key,categoryName);
         const period=input("Intervall",seconds,"number"), limit=input("Mindeständerung",threshold,"number");
         const chosen=new Set(matches.map(r=>r.entity));
+        const sync=()=>{
+          const create=!reuse.value && strategy.value!=="exclude";
+          categoryInput.parentElement.hidden=!create;
+          period.parentElement.hidden=!create||!["combined","fixed"].includes(strategy.value);
+          limit.parentElement.hidden=!create||!["combined","threshold"].includes(strategy.value);
+          reuse.disabled=strategy.value==="exclude";
+          strategy.disabled=!!reuse.value&&strategy.value!=="exclude";
+        };
+        reuse.onchange=strategy.onchange=sync;
         box.append(text("Geräteklasse · "+key+" · "+[...new Set(matches.map(r=>r.unit||"ohne Einheit"))].join(", ")),
           line("Kategorie",categoryInput),line("Speicherprofil",reuse),line("Strategie",strategy),line("Sekunden",period),line("Mindeständerung",limit),
           searchable(matches,r=>{
@@ -730,6 +780,8 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
             return line(check,r.name,r.entity);
           },(r,q)=>(r.name+r.entity).toLowerCase().includes(q)).root,
           button("In Entwurf übernehmen",()=>{
+            if(!cfg.groups.some(g=>g.id===reuse.value)&&reuse.value&&reuse.value!=="@default")
+              return flash("Profil nicht mehr vorhanden.","warning");
             let group=reuse.value;
             if(!chosen.size)return flash("Bitte Entitäten auswählen","warning");
             if(strategy.value==="exclude")group="";
@@ -749,7 +801,7 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
             else for(const value of chosen)if(!cfg.rules.some(r=>r.field==="entity"&&r.value===value))cfg.rules.push({field:"entity",value,action,group});
             box.remove();changed();
           }));
-        suggestions.append(box);
+        sync();suggestions.append(box);
       }
       if (suggestions.childElementCount === 1)
         suggestions.append(text("Keine offenen Vorschläge"));
@@ -764,7 +816,9 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
           await request("import",null,raw);
         }catch{flash("Ungültige JSON-Datei","error")}
       };
-      box.append(file,line(button("Filter importieren",()=>file.click()),button("Exportieren",()=>{
+      const transfer=el("details",null,"card");
+      transfer.append(el("summary","Erweiterte Funktionen · Import / Export"));
+      transfer.append(file,line(button("Filter importieren",()=>file.click()),button("Exportieren",()=>{
         const url=URL.createObjectURL(new Blob([JSON.stringify({format:"timeseries-v1",...cfg},null,2)],{type:"application/json"}));
         const link=el("a");link.href=url;link.download="timeseries-filter.json";link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
       })));
@@ -773,14 +827,23 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
         const details=el("details");
         details.append(el("summary",({review_old_trackers:"Tracker prüfen",excluded_state_fields:"Ausgeschlossene Attribute",additional_entity_rules:"Namensmuster",reasons:"Begründungen",excluded_measurements:"Messwertbezeichnungen"})[key]+" · "+entries.length));
         details.ontoggle=()=>{if(details.open&&details.childElementCount===1)details.append(searchable(entries,text,(v,q)=>v.toLowerCase().includes(q)).root)};
-        box.append(details);
+        transfer.append(details);
       }
       box.append(
         text(
           "Ausschlüsse haben Vorrang. Profilwahl gibt direkt frei. Erben entfernt das direkte Profil.",
         ),
       );
-      const type = select("Filtertyp", Object.entries(fields), field);
+      const types=Object.entries(fields).filter(([k])=>inventory[k]?.length||k==="combined");
+      const sets=new Map();
+      const dormant=cfg.rules.filter(r=>r.field!=="combined"&&!inventorySets(r.field).has(r.value));
+      function inventorySets(key){
+        if(!sets.has(key))sets.set(key,new Set(inventory[key]||[]));
+        return sets.get(key);
+      }
+      if(dormant.length)transfer.append(text(dormant.length+" gespeicherte Filter ohne aktuelle Treffer bleiben erhalten."));
+      if(!types.some(([k])=>k===field))field=types[0][0];
+      const type = select("Filtertyp", types, field);
       type.onchange = () => {
         listPosition=null;field = type.value;
         filter = "";
@@ -788,49 +851,33 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
         onlyNew = false;
         render();
       };
-      const status = select(
-        "Filterstatus",
-        [
-          ["", "Alle Zustände"],
-          ["rules", "Mit Filter"],
-          ["unused", "Unbenutzt"],
-          ...(field === "entity"
-            ? [
-                ["inherited", "Geerbt"],
-                ["missing", "Fehlende Klasse"],
-                ...Object.entries(states),
-              ]
-            : []),
-        ],
-        filter,
-      );
+      const controls=el("div",null,"control-panel");
+      box.append(controls);
+      const status = select("Filterstatus", [["","Alle Zustände"]],"");
       status.onchange = () => {
         listPosition=null;filter = status.value;
         render();
       };
-      box.append(
+      controls.append(
         line(
-          type,
-          status,
-          button(onlyNew ? "Alle anzeigen" : "Nur neue", () => {
-            onlyNew = !onlyNew;
+          caption("Filtertyp",type),
+          caption("Zustand",status),
+          ...(known && field!=="combined" && (onlyNew||pending[field]?.size)?[button(onlyNew ? "Alle anzeigen" : "Nur neue", () => {
+            onlyNew = !onlyNew;listPosition=null;
             render();
-          }),
+          })]:[]),
         ),
       );
       const rules = new Map(
         cfg.rules.filter((r) => r.field === field).map((r) => [r.value, r]),
       );
-      const ids = [
-        ...new Set([...(data.inventory[field] || []), ...rules.keys()]),
-      ];
-      const used = new Set(Object.values(data.results).flatMap((r) => r.hits));
+      const ids = [...(inventory[field]||[])];
       const picked = (selected[field] ??= new Set());
       function assign(values, action, group, bulk = false) {
         if (!values.length)
           return flash("Bitte Einträge auswählen.", "warning");
         const targets = new Set(values);
-        if (bulk && action !== "exclude")
+        if (bulk && action === "include")
           for (const [v, r] of rules)
             if (r.action === "exclude") targets.delete(v);
         cfg.rules = cfg.rules.filter(
@@ -847,9 +894,12 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
         if (bulk) picked.clear();
         changed();
         for(const v of targets){
-          if(action)rules.set(v,{field,value:v,action,group});else rules.delete(v);
+          if(action)rules.set(v,{field,value:v,action,group:action==="include"?group:""});else rules.delete(v);
         }
-        list.refresh(list.position());
+        if(bulk)bulkControls.tools.querySelector("b").textContent="0 ausgewählt";
+        if(field==="combined"){return}
+        if(bulk)list.refresh(list.position());
+        else for(const v of targets)visibleRows.get(v)?.update();
       }
       if (field === "combined") {
         const details = el("details");
@@ -878,7 +928,7 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
             ? row.labels
             : field === "combined"
               ? data.results[row.entity].hits
-                  .map((i) => cfg.rules[i])
+                  .map((i) => data.config.rules[i])
                   .filter((r) => r?.field === "combined")
                   .map((r) => r.value)
               : [row[field]];
@@ -887,32 +937,40 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
           affected.get(v).push(row.entity);
         }
       }
-      const match = (v, q) => {
-        const r = data.results[v],
-          item = rows.get(v),
-          rule = rules.get(v);
-        return (
-          (!onlyNew || pending[field]?.has(v)) &&
-          (!filter ||
-            (filter === "rules"
-              ? rule
-              : filter === "unused"
-                ? rule && !used.has(cfg.rules.indexOf(rule))
-                : filter === "inherited"
-                  ? r?.winner != null && cfg.rules[r.winner]?.field !== "entity"
-                  : filter === "missing"
-                    ? item && (!item.device_class || !item.state_class)
-                    : r?.status === filter)) &&
-          (label(field, v) + " " + v + " " + (item?.unit || ""))
-            .toLowerCase()
-            .includes(q)
-        );
+      if(field==="combined")ids.splice(0,ids.length,...ids.filter(v=>affected.has(v)));
+      const visibleRows=new Map();
+      const facets={
+        rules:"Direkter Filter",
+        ...(field==="entity"?{inherited:"Geerbte Zuordnung",missing:"Ohne Geräteklasse",...states}:{})
       };
-      const bulk = selection(
-        picked,
-        () => ids.filter((v) => match(v, query.toLowerCase().trim())),
-        draw,
-      );
+      function matches(v,key){
+        const r=data.results[v];
+        if(!key)return true;
+        if(key==="rules")return rules.has(v);
+        if(key==="inherited")return r?.winner!=null && data.config.rules[r.winner]?.field!=="entity";
+        if(key==="missing")return !rows.get(v)?.device_class;
+        return r?.status===key;
+      }
+      function options(){
+        status.replaceChildren(new Option("Alle Zustände · "+ids.length,""));
+        for(const [key,name] of Object.entries(facets)){
+          let n=0;
+          for(const v of ids)if(matches(v,key))n++;
+          if(n||filter===key)status.add(new Option(name+" · "+n,key));
+        }
+        status.value=filter;
+      }
+      options();
+      const match=(v,q)=>{
+        if((onlyNew&&!pending[field]?.has(v))||!matches(v,filter))return false;
+        if(!q)return true;
+        const item=rows.get(v);
+        return [label(field,v),v,item?.unit,data.names.device?.[item?.device],classNames[item?.device_class]].join(" ").toLowerCase().includes(q);
+      };
+      const bulkControls = selection(picked,()=>ids.filter(v=>match(v,query.toLowerCase().trim())),()=>{
+        bulkControls.tools.querySelector("b").textContent=picked.size+" ausgewählt";
+        list.refresh(list.position());
+      });
       const action = select(
           "Sammelfilter",
           [
@@ -927,8 +985,9 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
       action.onchange = () => {
         if (action.value !== "include") target.value = "";
       };
-      box.append(
-        bulk.tools,
+      const multi=el("details");
+      multi.append(el("summary","Sammelvergabe · mehrere Einträge bearbeiten"),
+        bulkControls.tools,
         line(
           action,
           target,
@@ -936,8 +995,9 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
             assign([...picked], action.value, target.value, true),
           ),
         ),
-        text("Sammelaktionen behalten bestehende Ausschlüsse bei."),
+        text("Sammelfreigaben behalten bestehende Ausschlüsse bei."),
       );
+      box.append(multi);
       function resultLine(key) {
         const result = data.results[key],
           winner = data.config.rules[result?.winner];
@@ -975,29 +1035,23 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
       const list = searchable(
         ids,
         (v) => {
-          const row = el("div", null, "line item"),
-            desc = el("div"),
-            rule = rules.get(v),
-            item = rows.get(v);
-          desc.append(
-            el("b", field === "combined" ? label(field, v) : title(field, v)),
-          );
-          if (field !== "combined")
-            desc.append(text(v + (pending[field]?.has(v) ? " · Neu" : "")));
-          if (item) {
-            desc.append(
-              text(
-                [
-                  item.unit,
-                  item.device_class || "Ohne Geräteklasse",
-                  item.state_class || "Ohne Zustandsklasse",
-                ]
-                  .filter(Boolean)
-                  .join(" · "),
-              ),
-              resultLine(v),
-            );
-          } else {
+          const cached=visibleRows.get(v);
+          if(cached?.row.isConnected){
+            cached.update();
+            return cached.row;
+          }
+          if(visibleRows.size>=40)for(const [id,obj] of visibleRows)if(!obj.row.isConnected)visibleRows.delete(id);
+          const row=el("div",null,"line item filter-row"),desc=el("div"),item=field==="entity"?rows.get(v):null;
+          const sourceLine=el("div",null,"source");
+          const symbol={power:"flash",energy:"gauge",battery:"battery-50",humidity:"water-percent",temperature:"thermometer",signal_strength:"wifi"};
+          desc.append(el("b",item?v:field==="combined"?label(field,v):title(field,v)));
+          if(item){
+            const value=host.hass?.states?.[v]?.state;
+            const device=data.names.device?.[item.device]||item.device||"Ohne Gerät";
+            desc.append(text([device,classNames[item.device_class]||item.device_class||"Ohne Geräteklasse",item.unit||"Ohne Einheit"].join(" · ")),sourceLine);
+            desc.title=item.name||v;
+            if(value!=null)desc.firstChild.append(el("small","  ·  "+value+" "+(item.unit||"")));
+          }else{
             const children = affected.get(v) || [],
               details = el("details");
             details.append(el("summary", children.length + " Entitäten"));
@@ -1013,12 +1067,10 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
             };
             desc.append(details);
           }
-          row.classList.add("filter-row");
-          const r=data.results[v];
-          const inherited=r?.seconds?(groupName(r.group||"@default")+" · "+r.seconds+" s"):r?.group?groupName(r.group):"Kein Profil";
-          const group=select("Profil "+v,[["",rule?.group?"Zuweisung entfernen":r?.group||r?.seconds?"Geerbt · "+inherited:"Profil wählen"],...opts.slice(1),["custom","Individuelles Intervall …"]],rule?.group||"");
+          const group=select("Profil "+v,[],"");
           group.className="profile";
           group.onchange=()=>{
+            const r=data.results[v],rule=rules.get(v);
             let target=group.value;
             if(target==="custom"){
               const seconds=Number(prompt("Intervall in Sekunden (1–86400)",r?.seconds||cfg.interval));
@@ -1029,14 +1081,47 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
                 if(!cat){cat={...freshModel(),name:"Individuell"};cfg.categories.push(cat)}
                 profile={...freshModel(),name:seconds+" s",category:cat.id,seconds,mode:"fixed",active:true,threshold:1,minimum:0};
                 while(cfg.groups.some(g=>g.name===profile.name))profile.name+=" +";
-                cfg.groups.push(profile);
+                cfg.groups.push(profile);opts.push([profile.id,profile.name+" · "+seconds+" s"]);
               }
               target=profile.id;
             }
             assign([v],target?"include":"",target);
           };
-          const buttons=binaryActions(v,rule?.action,a=>assign([v],a,rule?.group||""));
-          row.append(bulk.check(v),desc,...buttons,group);
+          const check=bulkControls.check(v);
+          const buttons=binaryActions(v,null,()=>{});
+          const update=()=>{
+            const r=item?data.results[v]:null,direct=rules.get(v),winner=data.config.rules[r?.winner];
+            const action=r?.status==="excluded"?"exclude":r?.status==="included"?"include":null;
+            check.checked=picked.has(v);
+            buttons.forEach((b,i)=>{
+              const key=i?"exclude":"include";
+              b.setAttribute("aria-pressed",String((direct?.action||action)===key));
+              b.onclick=()=>assign([v],direct?.action===key?"":key,direct?.group||"");
+            });
+            const inherited=r?.group||r?.seconds;
+            const name=groupName(r?.group||"@default")+(r?.seconds?" · "+r.seconds+" s":"");
+            group.replaceChildren(new Option(direct?.group?"Zuweisung entfernen":inherited?(winner?.field!=="entity"?"Geerbt · ":"")+name:"Profil wählen",""),
+              ...opts.slice(1).map(([id,title])=>new Option(title,id)),new Option("Individuelles Intervall …","custom"));
+            group.value=direct?.group||"";
+            sourceLine.className="source";
+            sourceLine.replaceChildren();
+            if(!item){
+              const details=desc.querySelector("details");
+              if(details.open&&details.childElementCount>1){details.lastElementChild.remove();details.ontoggle()}
+              return;
+            }
+            const origin=winner&&winner.field!=="entity"?label(winner.field,winner.value):"";
+            const warning=r?.pattern||r?.status==="excluded"&&origin;
+            if(r?.status==="conflict")sourceLine.append(resultLine(v));
+            else if(warning){sourceLine.classList.add("blocked");sourceLine.textContent="Gesperrt durch "+warning}
+            else {
+              const amount=r?.seconds?number.format(timed(r))+" / Tag"+(byId(r.group)?.mode==="combined"?" (Zeitanteil)":""):r?.status==="included"?"Ereignisabhängig":"";
+              sourceLine.textContent=[origin,["paused","provisional"].includes(r?.status)?states[r.status]:"",amount].filter(Boolean).join(" · ");
+            }
+          };
+          row.append(check,icon(symbol[item?.device_class]||"layers"),desc,...buttons,group);
+          visibleRows.set(v,{row,update});
+          update();
           return row;
         },
         match,
@@ -1044,9 +1129,16 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
       );
       list.search.value = query;
       list.search.addEventListener("input", () => (query = list.search.value));
-      list.refresh(listPosition?.()||0);
+      if(query||filter||onlyNew||listPosition)list.refresh(listPosition?.()||0);
       listPosition=list.position;
+      controls.firstChild.append(caption("Suche",list.search));
       box.append(list.root);
+      content.append(transfer);
+      refreshFilters=()=>{
+        if(field==="combined"){render();return}
+        options();
+        list.refresh(list.position());
+      };
     }
     if (page === 3) {
       const priority = section("Priorität der Profilzuordnung");
