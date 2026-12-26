@@ -1,7 +1,7 @@
 import {element as el,card,metric,chart,notice,editor} from "./v1.js";
 
 const labels={ha_ui_core_alexius30:"UI Core",ha_timeseries_storage:"Timeseries Storage",ha_energy_manager:"Energy Manager"};
-const levels={debug:"Debug",info:"Info",warning:"Warnung",error:"Fehler",critical:"Kritisch"};
+const levels={debug:"Debug",info:"Info",warning:"Warnung",error:"Fehler",critical:"Kritisch",fatal:"Fatal"};
 const time=t=>new Date(t*1000).toLocaleString("de-AT");
 const button=(label,fn)=>{const b=el("button",label);b.onclick=fn;return b};
 function select(label,values){
@@ -21,9 +21,9 @@ class LogView extends HTMLElement{
     active.type="checkbox";
     const toggle=el("label","Nur offen ");toggle.append(active);
     const results=el("div",null,"fields"),settings=el("div"),status=el("div");
-    let page=0,seq=0,timer;
+    let page=0,seq=0,timer,blocked=false;
     const refresh=async options=>{
-      if(!this.isConnected)return;
+      if(!this.isConnected||blocked)return;
       const request=++seq;
       try{
         const data=await hass.callWS({type:"ha_ui_core_alexius30/logs",source:scope.value,
@@ -31,6 +31,12 @@ class LogView extends HTMLElement{
         if(request!==seq||!this.isConnected)return;
         page=data.page;
         status.replaceChildren();
+        if(data.stats.fatal) {
+          const alert=el("strong","⚠ FATAL · "+data.stats.fatal+" offene Systemrisiken – sofort prüfen");
+          alert.setAttribute("role","alert");
+          alert.style.cssText="display:block;background:#970020;color:white;padding:12px;border-radius:8px";
+          status.append(alert);
+        }
         if(data.failed)status.append(notice("warning","Lokales Schreiben fehlgeschlagen. Daten nur im Arbeitsspeicher."));
         else if(options?.settings)status.append(notice("ok","Einstellungen gespeichert"));
         const grid=el("div",null,"grid");
@@ -42,8 +48,8 @@ class LogView extends HTMLElement{
         for(const e of data.entries){
           const item=el("details",null,"item"),summary=el("summary");
           summary.append(el("span",time(e.last)+" · "+labels[e.source],"muted"),
-            notice(e.resolved?"ok":e.level==="critical"?"error":e.level,
-              (e.resolved?"Behoben · ":"")+e.message+" × "+e.count));
+            notice(e.resolved?"ok":["critical","fatal"].includes(e.level)?"error":e.level,
+              (e.resolved?"Behoben · ":"")+(e.level==="fatal"?"⚠ FATAL · ":"")+e.message+" × "+e.count));
           item.append(summary,el("p",levels[e.level]+" · "+e.code+" · "+e.id,"muted"),
             el("p","Erstmals "+time(e.first)));
           for(const [i,cause] of e.chain.entries())item.append(el("div","↳ "+(i+1)+" · "+cause));
@@ -68,7 +74,12 @@ class LogView extends HTMLElement{
             }));
           settings.append(panel);
         }
-      }catch{
+      }catch(error){
+        if(error?.code==="unauthorized"||error?.code==="invalid_auth"){
+          blocked=true;
+          status.replaceChildren(notice("error","Zugriff verweigert. Weitere Abrufe gestoppt."));
+          return;
+        }
         if(request===seq){
           status.replaceChildren(notice("warning","Logcenter nicht erreichbar. HA-Protokoll prüfen."));
           this.fallback?.();
@@ -86,7 +97,9 @@ class LogView extends HTMLElement{
     if(hass.connection?.subscribeMessage){
       const token=this.cleanup;
       hass.connection.subscribeMessage(()=>refresh(),{type:"ha_ui_core_alexius30/logs",subscribe:true})
-        .then(stop=>{if(token===this.cleanup)this.stop=stop;else stop()}).catch(()=>{});
+        .then(stop=>{if(token===this.cleanup)this.stop=stop;else stop()}).catch(()=>{
+          if(token===this.cleanup)filters.append(notice("warning","Live-Updates ausgefallen. Bitte manuell aktualisieren."));
+        });
     }
   }
   disconnectedCallback(){this.cleanup?.();this.cleanup=null;this.stop?.()?.catch?.(()=>{});this.stop=null}

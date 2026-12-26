@@ -24,7 +24,7 @@ class Service:
         self.lock = asyncio.Lock()
         self.pending = None
         self.listeners = set()
-        self.failed = self.closed = False
+        self.failed = self.closed = self.read_only = False
 
     def changed(self):
         if not self.closed and self.pending is None:
@@ -40,6 +40,8 @@ class Service:
             if self.closed and not force:
                 return
             try:
+                if self.read_only:
+                    raise OSError("Archive protected")
                 await self.hass.async_add_executor_job(
                     write_file, self.path, self.book.settings.copy(), list(self.book.rows.values()))
                 self.failed = False
@@ -55,7 +57,7 @@ class Service:
 
     async def maintain(self, now):
         self.book.prune()
-        if self.failed:
+        if self.failed and not self.read_only:
             self.changed()
 
     async def close(self, event=None):
@@ -99,6 +101,9 @@ async def logs(hass, connection, msg):
         connection.send_result(key)
         return
     book = service.book
+    if "settings" in msg and service.read_only:
+        connection.send_error(key, "read_only", "Archiv geschützt. Nur RAM-Betrieb.")
+        return
     if "settings" in msg:
         try:
             book.settings = validate(msg["settings"])
@@ -123,7 +128,9 @@ async def setup(hass):
         service.book.restore(settings, rows)
     except Exception:
         _LOGGER.warning("Logarchiv nicht lesbar. Datei bleibt unverändert, HA-Logger aktiv.")
-        return
+        service.book = Journal(service.changed)
+        service.failed = service.read_only = True
+        service.book.emit(DOMAIN, "archive.failed", "error")
     service.cancel_timer = async_track_time_interval(hass, service.maintain, timedelta(hours=1))
     service.cancel_stop = hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, service.close)
     state.update(service=service, logs_v1=service.book.emit)

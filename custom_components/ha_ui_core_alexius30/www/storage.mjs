@@ -10,7 +10,7 @@ import {
   icons,
 } from "./components.js";
 // The server owns rule evaluation, validation and persistence. No state subscriptions.
-export function configure(host, ui, {title,pages,fields,states,requestData,source}) {
+export function configure(host, ui, {title,pages,fields,states,requestData,source,reportFailure}) {
   const { element: el, card, metric, searchable, notice } = ui;
 
   let selected = {},
@@ -58,7 +58,7 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
     content = el("div", null, "fields");
   const {main,nav,content:body}=application(host,{title,pages,change(id){
     page=id;
-    if(data)draw();
+    if(data)render();
   }});
   const preview = button("Vorschau prüfen", () => request("preview"));
   const save = button("Speichern", () => request("save"));
@@ -77,6 +77,14 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
     );
     save.disabled = false;
     if (refresh) request("preview");
+  }
+  function render() {
+    try { draw(); }
+    catch (error) {
+      console.error("Storage UI", error);
+      flash("Darstellung fehlgeschlagen. Konfiguration neu laden.", "error");
+      reportFailure?.();
+    }
   }
   async function request(action, reviewed) {
     if (busy) return;
@@ -112,7 +120,7 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
             ? "Entwurf geprüft · noch nicht gespeichert."
             : "Konfigurationsbetrieb · keine aktive Aufzeichnung.",
       );
-      draw();
+      render();
     } catch (error) {
       flash(
         error.message || "Konfiguration konnte nicht geladen werden.",
@@ -188,11 +196,12 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
       }
       content.append(diff);
     }
+    const inventory = {...data.inventory, combined:cfg.rules.filter(r=>r.field==="combined").map(r=>r.value)};
     const pending = {};
     for (const key of Object.keys(fields)) {
-      const items=data.inventory[key] ?? [];
+      const items=inventory[key] ?? [];
       const seen = new Set(known?.[key] || []);
-      pending[key] = new Set(known ? items.filter((id) => !seen.has(id)) : []);
+      pending[key] = new Set(known && key!=="combined" ? items.filter((id) => !seen.has(id)) : []);
     }
 
     const rows = new Map(data.rows.map((row) => [row.entity, row]));
@@ -260,9 +269,9 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
       for (const [key, label] of Object.entries(fields))
         review.append(
           line(
-            text(label + " · " + (data.inventory[key] ?? []).length),
+            text(label + " · " + (inventory[key] ?? []).length),
             button(known ? pending[key].size + " neu · " + label : label, () =>
-              navigate(key, !!known),
+              navigate(key, !!known && key!=="combined"),
             ),
           ),
         );
@@ -559,7 +568,7 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
       );
       sort.onchange = () => {
         sorting = sort.value;
-        draw();
+        render();
       };
       groups.append(
         line(
@@ -720,7 +729,7 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
         filter = "";
         query = "";
         onlyNew = false;
-        draw();
+        render();
       };
       const status = select(
         "Filterstatus",
@@ -740,7 +749,7 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
       );
       status.onchange = () => {
         filter = status.value;
-        draw();
+        render();
       };
       box.append(
         line(
@@ -748,7 +757,7 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
           status,
           button(onlyNew ? "Alle anzeigen" : "Nur neue", () => {
             onlyNew = !onlyNew;
-            draw();
+            render();
           }),
         ),
       );
@@ -982,6 +991,8 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
         ["info", "Informationen"],
         ["warning", "Warnungen"],
         ["error", "Fehler"],
+        ["critical", "Kritisch"],
+        ["fatal", "Fatal"],
       ];
       general.append(
         ui.editor(
@@ -1065,4 +1076,3 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
   };
   if (host.hass) host.ready();
 }
-
