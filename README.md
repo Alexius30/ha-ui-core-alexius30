@@ -1,6 +1,6 @@
 # HA UI Core · Alexius30
 
-Eigenständiges Community-Projekt von Alexius30. Entwicklungsstand 0.1.0b1.
+Eigenständiges Community-Projekt von Alexius30. 
 Für ein Testsystem den Ordner custom_components/ha_ui_core_alexius30 unter
 /config/custom_components/ ablegen, HA neu starten und HA UI Core · Alexius30
 über Geräte & Dienste hinzufügen. HACS-Metadaten liegen bei. HACS und HA
@@ -35,3 +35,17 @@ Sensoren bereit. Der Katalog verwendet ausschließlich Beispieldaten.
 
 Für den Browsertest Python mit Playwright und Chromium installieren.
 Im Projektordner `python tests/check_catalog.py` ausführen.
+
+## Versionen und Releases
+
+Die aktuelle Version steht im [Manifest](custom_components/ha_ui_core_alexius30/manifest.json). Nach einem Push oder Merge auf
+`main` veröffentlicht GitHub Actions erst nach erfolgreicher Prüfung einen
+Release mit identischer Versionsnummer ohne v-Präfix. Pull Requests und
+Feature-Branches veröffentlichen nichts. Ein manueller Lauf auf main durchläuft
+dieselben Prüfungen. Bereits veröffentlichte Commits erzeugen keinen zweiten Release.
+
+Ohne Versionsänderung steigt die laufende Alpha-, Beta-, RC- oder Patchnummer.
+Beispiel: 0.1.0b9 → 0.1.0b10. Eine höhere Version im Manifest hat Vorrang.
+Für den Wechsel auf stabil explizit 0.1.0 setzen. Vorabversionen in HACS aktivieren.
+Die Automatik benötigt Schreibrechte für Tags und bei automatischer Erhöhung für main.
+Bei parallelen Änderungen schützt ein nicht erzwungener, atomarer Push vor Überschreiben.
