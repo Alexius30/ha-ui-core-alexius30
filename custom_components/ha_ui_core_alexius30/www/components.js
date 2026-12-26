@@ -166,9 +166,22 @@ export function conditions(fields, options, apply) {
   paint();
   return box;
 }
-export function compare(before, after) {
-  const box = el("div"),
-    max = Math.max(before, after, 1);
-  box.append(bar("Vorher", before, max), bar("Nachher", after, max));
-  return box;
+export function compare(before,after){
+  const box=el("div",null,"comparison"), delta=after-before;
+  if(!delta){box.append(el("b","Unverändert · "+before.toLocaleString("de-AT")));return box}
+  for(const [name,value] of [["Bisher",before],["Nachher",after]]){
+    const meter=el("meter");meter.max=Math.max(before,after);meter.value=value;
+    meter.setAttribute("aria-label",name);
+    box.append(el("span",name+" · "+value.toLocaleString("de-AT")),meter);
+  }
+  const stat=el("strong",(delta>0?"+":"")+delta.toLocaleString("de-AT")+(before?" · "+(delta*100/before).toFixed(1)+" %":""));
+  stat.style.color=delta>0?"var(--warning-color,#bd7821)":"var(--success-color,#169674)";
+  box.append(stat);return box;
+}
+export function binaryActions(id,value,change){
+  return [["include","Freigeben","#137650"],["exclude","Ausschließen","#ae3345"]].map(([key,title,color])=>{
+    const b=el("button",title);b.type="button";b.style.setProperty("--tone",color);
+    b.setAttribute("aria-label",title+" "+id);b.setAttribute("aria-pressed",String(value===key));
+    b.onclick=()=>change(value===key?"":key);return b;
+  });
 }

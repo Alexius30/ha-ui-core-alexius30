@@ -54,7 +54,7 @@ export function pagedList(data,render,size=20) {
   prev.onclick=()=>{page--;paint()};
   next.onclick=()=>{page++;paint()};
   paint();
-  return {root,filter(fn){items=data.filter(fn);page=0;paint()}};
+  return {root,position:()=>page,filter(fn,offset=0){items=data.filter(fn);page=Math.min(offset,Math.max(0,Math.ceil(items.length/size)-1));paint()}};
 }
 export const styles=`
 :host{display:block;color-scheme:light;--bg:var(--primary-background-color,#f3f6f9);--paper:var(--card-background-color,#fff);--ink:var(--primary-text-color,#182c40);--sub:var(--secondary-text-color,#53687a);--edge:var(--divider-color,#dce4ec);--accent:var(--primary-color,#007c76);color:var(--ink);background:var(--bg);font:15px/1.45 var(--primary-font-family,system-ui,sans-serif);font-variant-numeric:tabular-nums;min-height:100%;container-type:inline-size}
@@ -183,11 +183,11 @@ export function searchable(items,render,match,placeholder="Suchen"){
   const root=element("div"),search=element("input"),list=pagedList(items,render);
   search.type="search";search.placeholder=placeholder;search.setAttribute("aria-label",placeholder);
   let frame;
-  function refresh(){
+  function refresh(offset=0){
     const query=search.value.trim().toLowerCase();
-    list.filter(item=>match(item,query));
+    list.filter(item=>match(item,query),offset);
   }
-  search.oninput=()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(refresh)};
+  search.oninput=()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(()=>refresh())};
   root.append(search,list.root);
-  return {root,refresh,search};
+  return {root,refresh,search,position:list.position};
 }

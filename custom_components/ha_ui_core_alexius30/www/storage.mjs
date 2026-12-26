@@ -1,11 +1,11 @@
-import {application} from "./application.mjs";
+import {application,leaveDialog} from "./application.mjs";
 import {
   icon,
   appearance,
   selection,
   reorder,
   conditions,
-  compare,
+  compare,binaryActions,
   colors,
   icons,
 } from "./components.js";
@@ -52,13 +52,19 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
     field = "entity",
     onlyNew = false,
     filter = "",
-    busy = false;
+    listPosition = null;
   const banner = el("div"),
     actions = el("div"),
     content = el("div", null, "fields");
-  const {main,nav,content:body}=application(host,{title,pages,change(id){
-    page=id;
-    if(data)render();
+  const {main,nav,select:markPage,content:body}=application(host,{title,pages,change(id){
+    const go=()=>{page=id;markPage(id);if(data)render()};
+    if(content.querySelector(".inline-edit")&&page!==id&&!confirm("Offenen Editor verwerfen?")){
+      markPage(page);return;
+    }
+    if(dirty&&page!==id){
+      markPage(page);
+      leaveDialog(main,()=>request("save"),()=>{clearTimeout(timer);generation++;dirty=false;cfg=structuredClone(baseline);data.results=original;save.disabled=true;flash("Entwurf verworfen")},go);
+    }else if(page!==id)go();
   }});
   const preview = button("Vorschau prüfen", () => request("preview"));
   const save = button("Speichern", () => request("save"));
@@ -69,43 +75,67 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
   body.append(banner, actions, content);
   const flash = (message, level = "info") =>
     banner.replaceChildren(notice(level, message));
-  function changed(refresh = true) {
-    dirty = true;
-    flash(
-      "Ungespeichert · Ergebnisse gelten für die letzte Prüfung.",
-      "warning",
-    );
-    save.disabled = false;
-    if (refresh) request("preview");
+  let timer,generation=0,pendingRequest=null;
+  const warn=e=>{if(host.isConnected&&(dirty||content.querySelector(".inline-edit"))){e.preventDefault();e.returnValue=""}};
+  window.addEventListener("beforeunload",warn);
+  host.cleanup=()=>{clearTimeout(timer);window.removeEventListener("beforeunload",warn)};
+  host.resume=()=>window.addEventListener("beforeunload",warn);
+  function changed(refresh=true){
+    dirty=true;save.disabled=false;generation++;
+    clearTimeout(timer);
+    flash("Ungespeicherte Änderungen","warning");
+    timer=setTimeout(()=>request("preview"),400);
   }
   function render() {
-    try { draw(); }
+    try {
+      const current=host.shadowRoot.activeElement;
+      const key=current?.getAttribute("aria-label")||current?.name;
+      const start=current?.selectionStart,end=current?.selectionEnd;
+      const top=host.scrollTop;
+      draw();
+      if(key){
+        const next=content.querySelector('[aria-label="'+CSS.escape(key)+'"],[name="'+CSS.escape(key)+'"]');
+        next?.focus({preventScroll:true});
+        if(start!=null&&next?.setSelectionRange)next.setSelectionRange(start,end);
+      }
+      host.scrollTop=top;
+    }
     catch (error) {
       console.error("Storage UI", error);
       flash("Darstellung fehlgeschlagen. Konfiguration neu laden.", "error");
       reportFailure?.();
     }
   }
-  async function request(action, reviewed) {
-    if (busy) return;
-    if (action !== "read" && content.querySelector("form:invalid")) {
-      content.querySelector("form:invalid").reportValidity();
-      return;
+  async function request(action,reviewed,filters) {
+    clearTimeout(timer);
+    const token=generation;
+    if(pendingRequest){
+      await pendingRequest.catch(()=>{});
+      if(token!==generation||pendingRequest)return false;
     }
-    busy = true;
-    main.inert = true;
-    flash("Bestand wird geprüft …");
-    try {
-      const response = await requestData(action,cfg,data?.revision,reviewed);
-      data = response;
-      cfg = data.config;
-      if (action !== "preview") {
+    const previewing=action==="preview";
+    if(action==="save"&&content.querySelector(".inline-edit")){
+      flash("Bitte zuerst den offenen Editor übernehmen oder abbrechen.","warning");return false;
+    }
+    if(action==="save" && content.querySelector("form:invalid")){
+      content.querySelector("form:invalid").reportValidity();return false;
+    }
+    if(!previewing)main.inert=true;
+    banner.textContent=previewing?"Vorschau wird aktualisiert …":"Laden …";
+    try{
+      pendingRequest=Promise.resolve(requestData(action,structuredClone(cfg),data?.revision,reviewed,filters));
+      const response=await pendingRequest;
+      if(token!==generation)return false;
+      data=response;
+      if(!previewing)cfg=structuredClone(data.config);
+      if(action==="import")dirty=true;
+      if (action === "read" || action === "save") {
         original = data.results;
         baseline = structuredClone(cfg);
         selected = {};
       }
 
-      if (action !== "preview") dirty = false;
+      if (action === "read" || action === "save") dirty = false;
       save.disabled = !dirty;
       actions.replaceChildren(
         line(
@@ -120,37 +150,43 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
             ? "Entwurf geprüft · noch nicht gespeichert."
             : "Konfigurationsbetrieb · keine aktive Aufzeichnung.",
       );
-      render();
+      if(data.summary)flash(data.summary+" · Noch nicht gespeichert","warning");
+      if(previewing && (content.querySelector(".inline-edit") || page===3&&content.querySelector("form:focus-within"))) {
+        showComparison();
+      } else render();
+      return true;
     } catch (error) {
+      if(token!==generation)return false;
       flash(
         error.message || "Konfiguration konnte nicht geladen werden.",
         "error",
       );
-      if (!data) actions.replaceChildren(reload);
+      if (!data) actions.replaceChildren(reload);return false;
     } finally {
-      busy = false;
+      pendingRequest=null;
       main.inert = false;
     }
   }
-  function draw() {
-    content.replaceChildren();
-    const known = data.known;
-    if (dirty && original) {
+  function showComparison(){
+    content.querySelector("[data-comparison]")?.remove();
+    if(!dirty||!original)return;
       const diff = card("Änderungsvorschau");
       const entries = Object.entries(data.results);
+      const activeProfiles=new Map(cfg.groups.map(g=>[g.id,g]));
+      const oldProfiles=new Map(baseline.groups.map(g=>[g.id,g]));
       const delta = entries.filter(
         ([key, r]) =>
           JSON.stringify([
             r.status,
             r.seconds,
             r.group,
-            cfg.groups.find((g) => g.id === r.group),
+            activeProfiles.get(r.group),
           ]) !==
           JSON.stringify([
             original[key]?.status,
             original[key]?.seconds,
             original[key]?.group,
-            baseline.groups.find((g) => g.id === original[key]?.group),
+            oldProfiles.get(original[key]?.group),
           ]),
       );
       const volume = (results) =>
@@ -169,8 +205,8 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
                 r.status === "included" && original[k]?.status !== "included",
             ).length +
             " neue Freigaben · " +
-            entries.filter(([, r]) => r.status === "excluded").length +
-            " ausgeschlossen",
+            delta.filter(([k,r]) => r.status === "excluded" && original[k]?.status!=="excluded").length +
+            " neue Ausschlüsse",
         ),
         text("Messpunkte pro Tag · nur Zeitanteil"),
         compare(volume(original), volume(data.results)),
@@ -194,8 +230,12 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
         );
         diff.append(detail);
       }
-      content.append(diff);
+      diff.dataset.comparison="true";content.prepend(diff);
     }
+  function draw() {
+    content.replaceChildren();
+    const known = data.known;
+    showComparison();
     const inventory = {...data.inventory, combined:cfg.rules.filter(r=>r.field==="combined").map(r=>r.value)};
     const pending = {};
     for (const key of Object.keys(fields)) {
@@ -354,7 +394,7 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
     const opts = [
       ["", "Erben"],
       ["@default", "Standard · " + cfg.interval + " s"],
-      ...cfg.groups.map((g) => [g.id, g.name]),
+      ...cfg.groups.map((g) => [g.id, g.name+" · "+(["fixed","combined"].includes(g.mode)?g.seconds+" s":modes[g.mode])]),
     ];
     const describe = (r) =>
       r
@@ -379,8 +419,11 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
       color: "#3988ce",
     });
     if (page === 4) {
-      const categories = section("Kategorien");
-      function edit(old, group) {
+      const groups = section("Speicherprofile");
+      const categories = el("div",null,"fields");
+      groups.append(categories);
+      function edit(old, group, anchor=host.shadowRoot.activeElement) {
+        content.querySelector(".inline-edit")?.remove();
         const model = old
           ? { ...old }
           : {
@@ -397,21 +440,21 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
                 : {}),
             };
         const form = el("form", null, "fields"),
-          name = input(group ? "Gruppenname" : "Kategoriename", model.name);
+          name = input(group ? "Profilname" : "Kategoriename", model.name);
         name.required = true;
         name.maxLength = 255;
-        const title = el("h2", group ? "Speichergruppe" : "Kategorie");
+        const title = el("h2", group ? "Speicherprofil" : "Kategorie");
         form.append(title, name, appearance(model));
         if (group) {
           const cat = select(
             "Kategorie",
             [
-              ["", "Kategorie wählen"],
+              ["", "Sonstige"],
               ...cfg.categories.map((c) => [c.id, c.name]),
             ],
             model.category,
           );
-          cat.required = true;
+          cat.required = false;
           cat.onchange = () => (model.category = cat.value);
           const mode = select(
             "Aufzeichnungsstrategie",
@@ -506,6 +549,12 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
             return flash("Eindeutigen Namen angeben.", "error");
           if (model.mode === "combined" && model.minimum > model.seconds)
             return flash("Mindestabstand zu groß.", "error");
+          if(group&&!model.category){
+            let fallback=cfg.categories.find(c=>c.name==="Sonstige");
+            if(!fallback){fallback={...freshModel(), name:"Sonstige"};cfg.categories.push(fallback)}
+            model.category=fallback.id;
+          }
+          form.remove();
           if (old) Object.assign(old, model);
           else items.push(model);
           changed();
@@ -515,12 +564,13 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
           old
             ? "Übernehmen"
             : group
-              ? "Gruppe hinzufügen"
+              ? "Profil hinzufügen"
               : "Kategorie hinzufügen",
         );
         submit.type = "submit";
-        form.append(line(submit, button("Abbrechen", draw)));
-        content.prepend(form);
+        form.append(line(submit, button("Abbrechen", ()=>form.remove())));
+        form.classList.add("inline-edit");
+        (anchor?.closest(".item")||anchor?.parentElement||categories).after(form);
         name.focus();
       }
       categories.append(
@@ -548,7 +598,7 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
             }),
           ),
         );
-      const groups = section("Speichergruppen");
+
       const membersMap = new Map();
       for (const [key, result] of Object.entries(data.results)) {
         if (!membersMap.has(result.group)) membersMap.set(result.group, []);
@@ -572,7 +622,7 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
       };
       groups.append(
         line(
-          button("Neue Gruppe", () => edit(null, true)),
+          button("Neues Profil", () => edit(null, true)),
           sort,
         ),
       );
@@ -585,9 +635,9 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
             ? category(a).localeCompare(category(b))
             : a.name.localeCompare(b.name),
       );
-      groups.append(
-        searchable(
-          ordered,
+      for(const categoryName of new Set(ordered.map(category))){
+        groups.append(el("h3",categoryName),searchable(
+          ordered.filter(g=>category(g)===categoryName),
           (g) => {
             const details = el("details", null, "item"),
               head = el(
@@ -620,7 +670,7 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
                 button("Bearbeiten", () => edit(g, true)),
                 button("Entfernen", () => {
                   if (cfg.rules.some((r) => r.group === g.id))
-                    return flash("Gruppe noch in Verwendung.", "warning");
+                    return flash("Profil noch in Verwendung.", "warning");
                   cfg.groups.splice(cfg.groups.indexOf(g), 1);
                   changed();
                 }),
@@ -643,6 +693,7 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
           (g, q) => (g.name + " " + category(g)).toLowerCase().includes(q),
         ).root,
       );
+      }
       const suggestions = section("Vorschläge aus HA-Metadaten");
       const proposals = {
         temperature: ["Temperatur", "thermometer", "combined", 300, 0.1],
@@ -662,70 +713,76 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
         )
           continue;
         const [name, symbol, mode, seconds, threshold] = proposal;
-        suggestions.append(
-          line(
-            icon(symbol),
-            name +
-              " · " +
-              (mode === "exclude"
-                ? "Ausschluss"
-                : modes[mode] +
-                  (mode === "change" ? "" : " · " + seconds + " s")),
-            button("In Entwurf übernehmen", () => {
-              let group = "";
-              if (mode !== "exclude") {
-                let cat = cfg.categories.find(
-                  (c) => c.name.toLowerCase() === "vorschläge",
-                );
-                if (!cat) {
-                  cat = { ...freshModel(), name: "Vorschläge" };
-                  cfg.categories.push(cat);
-                }
-                group = id();
-                let unique = name;
-                while (
-                  cfg.groups.some(
-                    (g) => g.name.toLowerCase() === unique.toLowerCase(),
-                  )
-                )
-                  unique += " +";
-                cfg.groups.push({
-                  name: unique,
-                  id: group,
-                  icon: symbol,
-                  color: colors[icons[symbol][1]],
-                  mode,
-                  seconds,
-                  minimum: 0,
-                  threshold,
-                  active: true,
-                  category: cat.id,
-                });
-              }
-              cfg.rules.push({
-                field: "device_class",
-                value: key,
-                action: group ? "include" : "exclude",
-                group,
-              });
-              changed();
-            }),
-          ),
-        );
+        const categoryName=data.categories?.[key]||"Sonstige";
+        const matches=data.rows.filter(r=>r.device_class===key);
+        const box=el("details",null,"item");
+        box.append(el("summary",categoryName+" · "+name+" · "+matches.length+" Entitäten"));
+        const reuse=select("Profil für "+key,[["","Neu · "+name],...opts.slice(1)],cfg.groups.find(g=>g.name===name)?.id||"");
+        const strategy=select("Strategie für "+key,[...Object.entries(modes),["exclude","Ausschließen"]],mode);
+        const categoryInput=input("Kategorie für "+key,categoryName);
+        const period=input("Intervall",seconds,"number"), limit=input("Mindeständerung",threshold,"number");
+        const chosen=new Set(matches.map(r=>r.entity));
+        box.append(text("Geräteklasse · "+key+" · "+[...new Set(matches.map(r=>r.unit||"ohne Einheit"))].join(", ")),
+          line("Kategorie",categoryInput),line("Speicherprofil",reuse),line("Strategie",strategy),line("Sekunden",period),line("Mindeständerung",limit),
+          searchable(matches,r=>{
+            const check=input(r.entity,"","checkbox");check.checked=chosen.has(r.entity);
+            check.onchange=()=>check.checked?chosen.add(r.entity):chosen.delete(r.entity);
+            return line(check,r.name,r.entity);
+          },(r,q)=>(r.name+r.entity).toLowerCase().includes(q)).root,
+          button("In Entwurf übernehmen",()=>{
+            let group=reuse.value;
+            if(!chosen.size)return flash("Bitte Entitäten auswählen","warning");
+            if(strategy.value==="exclude")group="";
+            else if(!group){
+              if(!Number.isInteger(+period.value)||+period.value<1||+period.value>86400||!(+limit.value>0))return flash("Intervall und Mindeständerung prüfen","error");
+              const categoryName=categoryInput.value.trim();
+              if(!categoryName||categoryName.length>255)return flash("Kategorie prüfen","warning");
+              let cat=cfg.categories.find(c=>c.name.toLowerCase()===categoryName.toLowerCase());
+              if(!cat){cat={...freshModel(),name:categoryName};cfg.categories.push(cat)}
+              group=id();
+              let unique=name;
+              while(cfg.groups.some(g=>g.name.toLowerCase()===unique.toLowerCase()))unique+=" +";
+              cfg.groups.push({...freshModel(),id:group,name:unique,icon:symbol,mode:strategy.value,seconds:+period.value,threshold:+limit.value,minimum:0,active:true,category:cat.id});
+            }
+            const action=group?"include":"exclude";
+            if(chosen.size===matches.length)cfg.rules.push({field:"device_class",value:key,action,group});
+            else for(const value of chosen)if(!cfg.rules.some(r=>r.field==="entity"&&r.value===value))cfg.rules.push({field:"entity",value,action,group});
+            box.remove();changed();
+          }));
+        suggestions.append(box);
       }
       if (suggestions.childElementCount === 1)
         suggestions.append(text("Keine offenen Vorschläge"));
     }
     if (page === 2) {
       const box = section("Freigaben und Ausschlüsse");
+      const file=el("input");file.type="file";file.accept=".json";file.hidden=true;
+      file.onchange=async()=>{
+        try{
+          const raw=JSON.parse(await file.files[0].text());
+          if(raw.format==="timeseries-v1"&&!confirm("Profile und Filter im Entwurf ersetzen?"))return;
+          await request("import",null,raw);
+        }catch{flash("Ungültige JSON-Datei","error")}
+      };
+      box.append(file,line(button("Filter importieren",()=>file.click()),button("Exportieren",()=>{
+        const url=URL.createObjectURL(new Blob([JSON.stringify({format:"timeseries-v1",...cfg},null,2)],{type:"application/json"}));
+        const link=el("a");link.href=url;link.download="timeseries-filter.json";link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+      })));
+      for(const [key,items] of Object.entries(cfg.migration||{})){
+        const entries=Array.isArray(items)?items:Object.entries(items).map(([k,v])=>k+" · "+v);
+        const details=el("details");
+        details.append(el("summary",({review_old_trackers:"Tracker prüfen",excluded_state_fields:"Ausgeschlossene Attribute",additional_entity_rules:"Namensmuster",reasons:"Begründungen",excluded_measurements:"Messwertbezeichnungen"})[key]+" · "+entries.length));
+        details.ontoggle=()=>{if(details.open&&details.childElementCount===1)details.append(searchable(entries,text,(v,q)=>v.toLowerCase().includes(q)).root)};
+        box.append(details);
+      }
       box.append(
         text(
-          "Ausschlüsse haben Vorrang. Gruppenwahl gibt direkt frei. Erben entfernt die direkte Gruppe.",
+          "Ausschlüsse haben Vorrang. Profilwahl gibt direkt frei. Erben entfernt das direkte Profil.",
         ),
       );
       const type = select("Filtertyp", Object.entries(fields), field);
       type.onchange = () => {
-        field = type.value;
+        listPosition=null;field = type.value;
         filter = "";
         query = "";
         onlyNew = false;
@@ -748,7 +805,7 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
         filter,
       );
       status.onchange = () => {
-        filter = status.value;
+        listPosition=null;filter = status.value;
         render();
       };
       box.append(
@@ -789,6 +846,10 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
             });
         if (bulk) picked.clear();
         changed();
+        for(const v of targets){
+          if(action)rules.set(v,{field,value:v,action,group});else rules.delete(v);
+        }
+        list.refresh(list.position());
       }
       if (field === "combined") {
         const details = el("details");
@@ -811,7 +872,7 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
         box.append(details);
       }
       const affected = new Map();
-      for (const row of rows.values()) {
+      if(field!=="entity")for (const row of rows.values()) {
         const values =
           field === "label"
             ? row.labels
@@ -861,7 +922,7 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
           ],
           "include",
         ),
-        target = select("Sammelgruppe", opts, "");
+        target = select("Sammelprofil", opts, "");
       target.onchange = () => (action.value = "include");
       action.onchange = () => {
         if (action.value !== "include") target.value = "";
@@ -879,16 +940,21 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
       );
       function resultLine(key) {
         const result = data.results[key],
-          winner = cfg.rules[result?.winner];
+          winner = data.config.rules[result?.winner];
         const details = el("details"),
           head = el(
             "summary",
             describe(result) +
               (winner ? " · " + label(winner.field, winner.value) : ""),
           );
+        if(result?.status!=="conflict"){
+          const summary=el("strong",result?.pattern?"Ausgeschlossen · "+result.pattern:head.textContent);
+          summary.style.color=result?.status==="excluded"?"var(--error-color,#c64a51)":result?.status==="included"?"var(--success-color,#168560)":"inherit";
+          return summary;
+        }
         details.append(head);
         for (const i of result?.hits || []) {
-          const r = cfg.rules[i];
+          const r = data.config.rules[i];
           if (r)
             details.append(
               text(
@@ -947,19 +1013,30 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
             };
             desc.append(details);
           }
-          const choice = select(
-            "Filter " + v,
-            [
-              ["", "Kein Filter"],
-              ["include", "Freigeben"],
-              ["exclude", "Ausschließen"],
-            ],
-            rule?.action || "",
-          );
-          const group = select("Gruppe " + v, opts, rule?.group || "");
-          choice.onchange = () => assign([v], choice.value, group.value);
-          group.onchange = () => assign([v], "include", group.value);
-          row.append(bulk.check(v), desc, choice, group);
+          row.classList.add("filter-row");
+          const r=data.results[v];
+          const inherited=r?.seconds?(groupName(r.group||"@default")+" · "+r.seconds+" s"):r?.group?groupName(r.group):"Kein Profil";
+          const group=select("Profil "+v,[["",rule?.group?"Zuweisung entfernen":r?.group||r?.seconds?"Geerbt · "+inherited:"Profil wählen"],...opts.slice(1),["custom","Individuelles Intervall …"]],rule?.group||"");
+          group.className="profile";
+          group.onchange=()=>{
+            let target=group.value;
+            if(target==="custom"){
+              const seconds=Number(prompt("Intervall in Sekunden (1–86400)",r?.seconds||cfg.interval));
+              if(!Number.isInteger(seconds)||seconds<1||seconds>86400){group.value=rule?.group||"";return}
+              let profile=cfg.groups.find(g=>g.mode==="fixed"&&g.seconds===seconds&&g.active);
+              if(!profile){
+                let cat=cfg.categories.find(c=>c.name==="Individuell");
+                if(!cat){cat={...freshModel(),name:"Individuell"};cfg.categories.push(cat)}
+                profile={...freshModel(),name:seconds+" s",category:cat.id,seconds,mode:"fixed",active:true,threshold:1,minimum:0};
+                while(cfg.groups.some(g=>g.name===profile.name))profile.name+=" +";
+                cfg.groups.push(profile);
+              }
+              target=profile.id;
+            }
+            assign([v],target?"include":"",target);
+          };
+          const buttons=binaryActions(v,rule?.action,a=>assign([v],a,rule?.group||""));
+          row.append(bulk.check(v),desc,...buttons,group);
           return row;
         },
         match,
@@ -967,11 +1044,12 @@ export function configure(host, ui, {title,pages,fields,states,requestData,sourc
       );
       list.search.value = query;
       list.search.addEventListener("input", () => (query = list.search.value));
-      list.refresh();
+      list.refresh(listPosition?.()||0);
+      listPosition=list.position;
       box.append(list.root);
     }
     if (page === 3) {
-      const priority = section("Priorität der Gruppenzuordnung");
+      const priority = section("Priorität der Profilzuordnung");
       priority.append(
         reorder(
           cfg.priority,
