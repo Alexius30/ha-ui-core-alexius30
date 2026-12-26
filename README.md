@@ -97,3 +97,16 @@ von TimescaleDB. Änderungen werden nach zwei Sekunden gebündelt geschrieben,
 beim regulären Stop abschließend gesichert. Abschalten der Speicherung entfernt
 archivierte Einträge, der RAM-Puffer bleibt aktiv. Bei nicht lesbarem Archiv
 bleibt die Datei erhalten und das Logcenter bis zur Reparatur inaktiv.
+
+## Dashboard API v1
+
+`dashboard-v1.mjs` stellt Navigation, Überschriften, Abschnitte, Kennzahlen,
+`axisLayout(width, startMs, endMs, zone, unit, bounds)` und
+`chartFilters(series, unit, toggle)` bereit. Die HTML-Helfer erwarten für
+Inhalt und Aktionen vertrauenswürdiges Markup. Datenbeschriftungen werden
+maskiert. Filter werden außerhalb des Canvas platziert. Die konsumierende
+Integration liefert Messwerte. UI Core lädt ECharts bei Bedarf aus vendor/.
+
+## Gemeinsamer Seitenaufbau
+
+application.mjs stellt den Seitenrahmen, die Navigation, den Inhaltsbereich und die Statusmeldung bereit. pages enthält je Seite eine eindeutige ID, den Namen und das Icon. change erhält die gewählte ID. energy.mjs und storage.mjs werden nur von der jeweiligen Integration geladen. Änderungen an gemeinsamem Layout, Karten und Navigation in application.mjs, v1.js und dashboard-v1.mjs pflegen.

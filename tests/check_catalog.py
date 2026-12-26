@@ -42,6 +42,21 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright()
     assert "db.connection" in page.locator("details").inner_text()
     page.get_by_role("searchbox").fill("unbekannt")
     page.get_by_text("Keine passenden Ereignisse.").wait_for(timeout=3000)
+    page.evaluate("""async()=>{
+      const ui=await import('/dashboard-v1.mjs');
+      const filters=ui.chartFilters([{name:'Photovoltaik Dach Ost und West',color:'orange'},
+        {name:'Netzbezug',color:'blue'}],'€/kWh',(name,on)=>window.lastToggle=[name,on]);
+      document.body.replaceChildren(filters);
+      const layout=ui.axisLayout(300,0,172800000,'Europe/Vienna','€/kWh',[-0.1234,0.5]);
+      if(!layout.xAxis.axisLabel.formatter(0).includes(String.fromCharCode(10)))throw Error('Missing date');
+    }""")
+    page.set_viewport_size({"width":320,"height":800})
+    first=page.locator(".series-filters button").first
+    first.click()
+    assert page.evaluate("lastToggle[1]===false")
+    page.locator(".series-filters button").last.click()
+    assert page.locator(".series-filters [aria-pressed=true]").count()==1
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     assert not errors, errors
     browser.close()
     server.shutdown()
