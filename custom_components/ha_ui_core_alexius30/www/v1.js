@@ -47,7 +47,9 @@ export function pagedList(data,render,size=20) {
   foot.append(prev,count,next);root.append(rows,foot);
   function paint(){
     const start=page*size,end=Math.min(items.length,start+size);
-    rows.replaceChildren(...items.slice(start,end).map(render));
+    const nodes=items.slice(start,end).map(render);
+    if(nodes.length!==rows.childNodes.length || nodes.some((node,i)=>node!==rows.childNodes[i]))
+      rows.replaceChildren(...nodes);
     prev.disabled=!page;next.disabled=end>=items.length;
     count.textContent=end? (start+1)+"–"+end+" von "+items.length:"Keine Treffer";
   }
