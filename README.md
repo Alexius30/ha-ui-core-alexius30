@@ -66,3 +66,34 @@ API v1 ab 0.1.0b3 enthält zusätzlich:
 - notice(level, message) für ok, warning, error und info.
 - searchable(items, render, match, placeholder) mit root, search und refresh().
   match(item, query) erhält den Suchbegriff in Kleinbuchstaben.
+
+## Logcenter ab 0.1.0b4
+
+Als Administrator UI Core → Logcenter öffnen. Nur die HA-Verbindung bietet
+Zugriff auf Ereignisse. Die statische Vorschau bleibt ein Komponentenkatalog.
+Bei Integrationseinbindung logView(hass, domain, fallback) aus logs.js verwenden.
+Filter, Seiten mit 20 Einträgen, Uhrzeiten in Browserzeit, Tagesgrenzen in UTC.
+Die Verlaufsgrafik zählt neue Gruppen am ersten Meldetag. Die Ereigniskachel
+zählt alle gespeicherten Wiederholungen. Offene Meldungen sind Warnungen oder
+Fehler ohne Erfolgsmeldung. Eine fehlende Ursachen-ID beweist keine Hauptursache.
+
+### Optionale Python-Schnittstelle
+
+Auf dem HA-Eventloop bei Bedarf hass.data.get("ha_ui_core_alexius30") prüfen.
+Bei einem Dictionary den optionalen Callback logs_v1(source, code, level,
+cause=None, resolved=False) verwenden. Nur registrierte Codes aus logbook.TEXT
+werden angenommen. Keine Rohmeldungen, Verbindungsdaten oder Messwerte übertragen.
+Die Rückgabe ist eine zentrale ID oder None. Ursachen nur explizit verknüpfen.
+Bei erfolgreicher Prüfung mit identischer Quelle, Code, Stufe und Ursache
+resolved=True senden. Folgeereignisse bleiben bis zur eigenen Prüfung offen.
+Die Integration bleibt für ihr HA-Logging selbst verantwortlich.
+
+### Aufbewahrung
+
+Lokaler Ringpuffer mit maximal 1000 Gruppen, 30 Tagen und 20 MB Archiv als
+Standard. Die zuerst erreichte Grenze gilt. Das Archiv ist ein begrenztes
+Abbild des Puffers unter .storage/ha_ui_core_alexius30.logs.json, unabhängig
+von TimescaleDB. Änderungen werden nach zwei Sekunden gebündelt geschrieben,
+beim regulären Stop abschließend gesichert. Abschalten der Speicherung entfernt
+archivierte Einträge, der RAM-Puffer bleibt aktiv. Bei nicht lesbarem Archiv
+bleibt die Datei erhalten und das Logcenter bis zur Reparatur inaktiv.

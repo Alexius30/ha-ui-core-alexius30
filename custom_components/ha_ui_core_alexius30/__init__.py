@@ -1,4 +1,4 @@
-"""Admin demo panel. The public static directory contains only code and example data."""
+"""Admin panel and optional logging. The public static directory contains only code and example data."""
 from pathlib import Path
 
 from homeassistant.components import frontend
@@ -14,7 +14,9 @@ async def async_setup_entry(hass, entry):
         await hass.http.async_register_static_paths([
             StaticPathConfig(STATIC, str(Path(__file__).parent / "www"), False)
         ])
-        hass.data[DOMAIN] = True
+        hass.data[DOMAIN] = {}
+    from .log_api import setup
+    await setup(hass)
     frontend.async_register_built_in_panel(
         hass, component_name="custom", frontend_url_path=PANEL,
         sidebar_title="UI Core · Alexius30", sidebar_icon="mdi:view-dashboard-outline",
@@ -29,5 +31,10 @@ async def async_setup_entry(hass, entry):
 
 
 async def async_unload_entry(hass, entry):
+    state = hass.data[DOMAIN]
+    state.pop("logs_v1", None)
+    service = state.pop("service", None)
+    if service:
+        await service.close()
     frontend.async_remove_panel(hass, PANEL, warn_if_unknown=False)
     return True
