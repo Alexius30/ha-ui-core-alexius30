@@ -10,7 +10,7 @@ import {
   icons,
 } from "./components.js";
 // The server owns rule evaluation, validation and persistence. No state subscriptions.
-export function configure(host, ui, {title,pages,fields,states,classNames={},requestData,source,reportFailure}) {
+export function configure(host, ui, {title,pages,fields,states,classNames={},requestData,source,reportFailure,readHistory}) {
   const { element: el, card, metric, searchable, notice } = ui;
 
   let selected = {},
@@ -325,7 +325,7 @@ export function configure(host, ui, {title,pages,fields,states,classNames={},req
       info.append(
         notice(
           "warning",
-          "Keine Datenbank verbunden. Filter und Intervalle werden ausschließlich simuliert.",
+          "Keine aktive Aufzeichnung. Filter und Intervalle werden ausschließlich simuliert.",
         ),
       );
       const conflicts = counts.get("conflict");
@@ -359,11 +359,34 @@ export function configure(host, ui, {title,pages,fields,states,classNames={},req
         );
     }
     if (page === 1) {
-      section("Datenbanken").append(
-        text(
-          "Keine Verbindung eingerichtet. TimescaleDB wird in diesem Schritt weder abgefragt noch verändert.",
-        ),
-      );
+      const db = section("Datenbanken");
+      if (readHistory) {
+        const output = el("div", null, "fields");
+        output.setAttribute("aria-live","polite");
+        const check = button("Lesetest starten", async () => {
+          check.disabled = true;
+          output.replaceChildren(text("Verbindung und Struktur werden geprüft …"));
+          try {
+            const result = await readHistory();
+            output.replaceChildren(
+              el("b","Lesetest erfolgreich · "+new Date().toLocaleString("de-AT")),
+              text("PostgreSQL "+result.postgres+" · TimescaleDB "+result.timescale+
+                " · "+result.chunks+" Chunks · Kompression "+(result.compression?"aktiviert":"aus")),
+              text("Letzte Messpunkte · UTC · "+result.samples.length+" Treffer"));
+            for (const row of result.samples) {
+              const item = el("div",null,"item");
+              item.append(el("b",row.entity),text(row.time),
+                text([row.value,row.measurement,row.state].filter(v=>v!=null).join(" · ")));
+              output.append(item);
+            }
+          } catch (error) {
+            output.replaceChildren(notice("error",error.message));
+          } finally {
+            check.disabled = false;
+          }
+        });
+        db.append(text("ha_history · Nur Lesen · Einmalige Prüfung mit bis zu zehn Messpunkten"),check,output);
+      } else db.append(text("Keine Datenbankprüfung verfügbar."));
       const missing = (known?.entity || []).filter((id) => !rows.has(id));
       const old = section("Altdaten prüfen");
       old.append(
