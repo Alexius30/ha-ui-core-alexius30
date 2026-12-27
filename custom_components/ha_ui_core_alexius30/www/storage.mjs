@@ -9,8 +9,94 @@ import {
   colors,
   icons,
 } from "./components.js";
+// The server owns the deadline. UI timers only refresh the visible countdown.
+export function trialPanel(box, initial, command, {el, text, line, button, notice, dirty}) {
+  const view=el("div",null,"fields"), actions=el("div",null,"line"), error=text("");
+  const stop=button("Not-Aus",()=>request("stop"));
+  const refresh=button("Teststatus aktualisieren",()=>request("status"));
+  const clock=el("b","");
+  error.setAttribute("role","alert");
+  box.append(view,clock,error,line(stop,refresh),actions);
+  const phases={running:"Aufzeichnung läuft",finished:"Zeitlimit erreicht",manual:"Manuell gestoppt",
+    failed:"Schreibfehler",interrupted:"Unterbrochen",overflow:"Puffer voll"};
+  const time=value=>value?new Date(value).toLocaleString("de-AT"):"–";
+  let state=initial, generation=0, timer;
+  function show(s){
+    state=s;
+    clearTimeout(timer);
+    actions.replaceChildren();
+    clock.textContent="";
+    stop.hidden=!s.configured;
+    view.replaceChildren(text("Nur timeseries_trial · ha_history bleibt schreibgeschützt"));
+    if(!s.configured){
+      view.append(text("Optional über „Neu konfigurieren“ beide Testzugänge einrichten. Kein automatischer Start."));
+      return;
+    }
+    if(s.run){
+      view.append(el("b",(phases[s.phase]||"Status prüfen")+" · "+time(s.started)),
+        text("Test-ID "+s.run),
+        text("Simuliert "+(s.simulated??"–")+" · Bestätigt "+(s.confirmed??"–")+
+          " · Wiederholungen "+(s.retries??0)+" · Fehler "+(s.failures??0)+
+          " · Letzter Block "+(s.last_ms??"–")+" ms"));
+    }
+    if(s.phase==="running"||s.busy){
+      const start=performance.now();
+      function tick(){
+        if(!box.isConnected)return;
+        const elapsed=(performance.now()-start)/1000;
+        const left=Math.max(0,Math.ceil((s.remaining||0)-elapsed));
+        clock.textContent=s.busy?"Status wird geprüft …":"Restzeit "+Math.floor(left/60)+":"+String(left%60).padStart(2,"0");
+        if(elapsed>=5||s.busy||!left)request("status");
+        else timer=setTimeout(tick,1000);
+      }
+      timer=setTimeout(tick,1000);
+      return;
+    }
+    if(!s.run){
+      actions.append(button("10-Minuten-Test starten",()=>{
+        if(dirty()){error.textContent="Änderungen zuerst speichern oder verwerfen.";return;}
+        if(confirm("Jetzt bis zu 10 Minuten echte Messwerte inklusive Attribute in timeseries_trial schreiben? Die Daten bleiben bis zur bestätigten Löschung erhalten."))request("start");
+      }));
+      return;
+    }
+    actions.append(button("Test auswerten",()=>request("review")));
+    if(!s.report)return;
+    const r=s.report;
+    const match=s.simulated===r.total&&s.confirmed===r.total&&!r.invalid&&!r.gaps&&!r.repeated;
+    view.append(notice(match&&r.total?"info":"warning",
+        !r.total?"Keine Messpunkte vorhanden.":match?"Zähler stimmen überein.":"Abweichungen oder unbekannte Zähler prüfen."),
+      text("Datenbank "+r.total+" · Entitäten "+r.entities+" · Einheiten/Messarten "+r.units),
+      text("Erster Messpunkt "+time(r.first_at)+" · Letzter Messpunkt "+time(r.last_at)),
+      text("Sequenzlücken "+r.gaps+" · Gleiche Entität und Zeit "+r.repeated+" · Ungültig "+r.invalid));
+    actions.append(button("Testblock löschen",()=>{
+      if(confirm("Nur Test "+s.run+" mit "+r.total+" Messpunkten endgültig löschen und den Lauf abschließen?"))request("delete");
+    }));
+  }
+  async function request(action){
+    const id=++generation;
+    clearTimeout(timer);
+    actions.replaceChildren();
+    error.textContent="";
+    clock.textContent="Anfrage läuft …";
+    stop.hidden=false;
+    refresh.disabled=true;
+    try{
+      const result=await command(action,state.run,state.token);
+      if(id!==generation)return;
+      show(result);
+      if(action==="delete")clock.textContent="Testblock gelöscht und Entfernung geprüft.";
+    }catch(e){
+      if(id!==generation)return;
+      clock.textContent="";
+      error.textContent=(e?.message||"Anfrage fehlgeschlagen.")+" Status erneut prüfen. Not-Aus auch über ha_timeseries_storage.stop_trial.";
+    }finally{if(id===generation)refresh.disabled=false;}
+  }
+  show(initial);
+  if(initial.configured)request("status");
+}
+
 // The server owns rule evaluation, validation and persistence. No state subscriptions.
-export function configure(host, ui, {title,pages,fields,states,classNames={},requestData,source,reportFailure,readHistory,readCapture}) {
+export function configure(host, ui, {title,pages,fields,states,classNames={},requestData,source,reportFailure,readHistory,readCapture,trial}) {
   const { element: el, card, metric, searchable, notice } = ui;
 
   let selected = {},
@@ -186,7 +272,7 @@ export function configure(host, ui, {title,pages,fields,states,classNames={},req
       );
       flash(
         action === "save"
-          ? "Konfiguration lokal gespeichert. Keine Messdaten geschrieben."
+          ? "Konfiguration lokal gespeichert."
           : dirty
             ? "Entwurf geprüft · noch nicht gespeichert."
             : "Konfigurationsbetrieb · keine aktive Aufzeichnung.",
@@ -301,6 +387,14 @@ export function configure(host, ui, {title,pages,fields,states,classNames={},req
       nav.querySelector('[data-page="2"]')?.click();
     };
     if (page === 0) {
+      if(trial&&data.trial){
+        const box=section("Temporärer Schreibtest");
+        trialPanel(box,data.trial,async(...args)=>{
+          const result=await trial(...args);
+          if(box.isConnected)data.trial=result;
+          return result;
+        },{el,text,line,button,notice,dirty:()=>dirty});
+      }
       const grid=el("div",null,"action-grid"),counts=new Map();
       for(const r of Object.values(data.results))counts.set(r.status,(counts.get(r.status)||0)+1);
       const tile=(status,label,detail,glyph,color,n=counts.get(status)||0)=>{
@@ -371,7 +465,7 @@ export function configure(host, ui, {title,pages,fields,states,classNames={},req
             status.textContent="Status nicht verfügbar. Verbindung und Administratorrechte prüfen.";
           } finally {refresh.disabled=false;}
         });
-        box.append(text("Seit Integrationsstart · Gespeicherte Einstellungen · Simulation schreibt keine Messpunkte in die Datenbank"),line(status,refresh),metrics,breakdown);
+        box.append(text("Seit Integrationsstart · Gespeicherte Einstellungen · Simulation ohne Daueraufzeichnung"),line(status,refresh),metrics,breakdown);
         renderStatus(data.capture);
       }
       const reviewButton=button("Entitäten prüfen",()=>navigate("entity",false,"unselected"));
@@ -383,7 +477,7 @@ export function configure(host, ui, {title,pages,fields,states,classNames={},req
       info.append(
         notice(
           "warning",
-          "Keine aktive Aufzeichnung. Filter und Intervalle werden ausschließlich simuliert.",
+          data.trial?"Keine Daueraufzeichnung. Ein manueller Test schreibt ausschließlich in die Testdatenbank.":"Keine aktive Aufzeichnung. Filter und Intervalle werden ausschließlich simuliert.",
         ),
       );
       const conflicts = counts.get("conflict");
@@ -433,7 +527,8 @@ export function configure(host, ui, {title,pages,fields,states,classNames={},req
             output.replaceChildren(
               el("b","Lesetest erfolgreich · "+new Date().toLocaleString("de-AT")),
               text("PostgreSQL "+result.postgres+" · TimescaleDB "+result.timescale+
-                " · "+result.chunks+" Chunks · Kompression "+(result.compression?"aktiviert":"aus")),
+                " · "+result.chunks+" Chunks · Kompression "+(result.compression?"aktiviert":"aus")+
+                (result.time_index==null?"":" · Zeitindex "+(result.time_index?"vorhanden":"nicht gefunden"))),
               text("Letzte Messpunkte · UTC · "+result.samples.length+" Treffer"));
             if (result.tls === false) output.prepend(notice("warning","Verbindung unverschlüsselt (kein TLS)"));
             if (result.tls === true) output.prepend(text("Transport mit TLS verschlüsselt"));
