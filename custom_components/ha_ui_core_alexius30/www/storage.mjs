@@ -361,6 +361,10 @@ export function configure(host, ui, {title,pages,fields,states,classNames={},req
     if (page === 1) {
       const db = section("Datenbanken");
       if (readHistory) {
+        if (data.history_configured === true)
+          db.append(text("Lesezugriff eingerichtet · Verbindung bei Bedarf prüfen"));
+        else if (data.history_configured === false)
+          db.append(text("Lesezugriff deaktiviert · In Home Assistant über „Neu konfigurieren“ einrichten"));
         const output = el("div", null, "fields");
         output.setAttribute("aria-live","polite");
         const check = button("Lesetest starten", async () => {
@@ -373,6 +377,8 @@ export function configure(host, ui, {title,pages,fields,states,classNames={},req
               text("PostgreSQL "+result.postgres+" · TimescaleDB "+result.timescale+
                 " · "+result.chunks+" Chunks · Kompression "+(result.compression?"aktiviert":"aus")),
               text("Letzte Messpunkte · UTC · "+result.samples.length+" Treffer"));
+            if (result.tls === false) output.prepend(notice("warning","Verbindung unverschlüsselt (kein TLS)"));
+            if (result.tls === true) output.prepend(text("Transport mit TLS verschlüsselt"));
             for (const row of result.samples) {
               const item = el("div",null,"item");
               item.append(el("b",row.entity),text(row.time),
@@ -385,6 +391,7 @@ export function configure(host, ui, {title,pages,fields,states,classNames={},req
             check.disabled = false;
           }
         });
+        check.disabled = data.history_configured === false;
         db.append(text("ha_history · Nur Lesen · Einmalige Prüfung mit bis zu zehn Messpunkten"),check,output);
       } else db.append(text("Keine Datenbankprüfung verfügbar."));
       const missing = (known?.entity || []).filter((id) => !rows.has(id));
