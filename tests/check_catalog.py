@@ -58,6 +58,32 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright()
     page.locator(".series-filters button").last.click()
     assert page.locator(".series-filters [aria-pressed=true]").count()==1
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.goto(f"http://127.0.0.1:{server.server_port}/index.html")
+    page.evaluate("""async()=>{
+    const {trialPanel}=await import('./storage.mjs');
+const el=(tag,label)=>{const a=document.createElement(tag);a.textContent=label||"";return a};
+const button=(name,fn)=>{const a=el('button',name);a.onclick=fn;return a};
+const line=(...x)=>{const a=el('div');a.append(...x);return a};
+window.calls=[];window.confirm=()=>true;
+const init={configured:true},run={...init,phase:'running',run:'123',remaining:600},done={...run,phase:'manual',confirmed:2,simulated:2};
+trialPanel(document.body.appendChild(el('section')),init,async(action,id,token)=>{
+calls.push([action,id,token]);
+return {status:init,start:run,stop:done,review:{...done,token:'ok',report:{total:2,invalid:0,repeated:0,gaps:0}},delete:init}[action]
+},{el,button,line,text:x=>el('p',x),notice:(_,x)=>el('p',x),dirty:()=>false});
+
+    }""")
+    page.set_default_timeout(2000)
+    def click(label): page.get_by_text(label,exact=True).click()
+    click('10-Minuten-Test starten')
+    click('Not-Aus')
+    assert not page.get_by_text('Testblock löschen').count()
+    click('Test auswerten')
+    page.evaluate('window.confirm=()=>false')
+    click('Testblock löschen')
+    assert len(page.evaluate('calls'))==4
+    page.evaluate('window.confirm=()=>true')
+    click('Testblock löschen')
+    assert page.evaluate('calls.at(-1)')==['delete','123','ok']
     assert not errors, errors
     browser.close()
     server.shutdown()
