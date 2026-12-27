@@ -33,6 +33,8 @@ async def async_setup_entry(hass, entry):
 async def async_unload_entry(hass, entry):
     state = hass.data[DOMAIN]
     state.pop("logs_v1", None)
+    state.pop("logs_v2", None)
+    state.pop("register_logs", None)
     service = state.pop("service", None)
     if service:
         await service.close()

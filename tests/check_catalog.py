@@ -35,10 +35,11 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright()
     assert "8:00" in page.locator("output").inner_text()
     page.evaluate("""async()=>{
       const {logView}=await import("/logs.js");
-      const hass={callWS:async q=>({total:q.search?0:1,page:0,stats:{root:1,fatal:1},days:[[172800,1]],settings:{days:30,capacity:1000,mb:20,persist:true,level:"info",group:true},entries:q.search?[]:[{first:1,last:2,source:"ha_timeseries_storage",level:"fatal",message:"Datenbankfehler",count:2,id:"1",code:"db.connection",chain:[]}]})};
+      const hass={callWS:async q=>({total:q.search?0:1,page:0,stats:{root:1,fatal:1},days:[[172800,1]],settings:{days:30,capacity:1000,mb:20,persist:true,level:"info",group:true},entries:q.search?[]:[{first:1,last:2,source:"ha_timeseries_storage",level:"fatal",message:"Datenbankfehler",expected:"Lesetest erfolgreich",actual:"timeout",count:2,id:"1",code:"db.connection",chain:[]}]})};
       document.querySelector("alexius30-catalog").shadowRoot.querySelector("main").replaceChildren(logView(hass));
     }""")
     page.get_by_text("offene Systemrisiken",exact=False).wait_for(timeout=3000)
+    assert "Lesetest erfolgreich" in page.locator("summary").inner_text() and "timeout" in page.locator("summary").inner_text()
     page.locator("summary").click(timeout=3000)
     assert "db.connection" in page.locator("details").inner_text()
     page.get_by_role("searchbox").fill("unbekannt")
@@ -84,6 +85,31 @@ return {status:init,start:run,stop:done,review:{...done,token:'ok',report:{total
     page.evaluate('window.confirm=()=>true')
     click('Testblock löschen')
     assert page.evaluate('calls.at(-1)')==['delete','123','ok']
+    page.evaluate("""async()=>{
+      const {mountRules}=await import("/rules.mjs");
+      document.body.innerHTML='<div id="session"></div><div id="lab"></div>';
+      const api=async(path,options)=>{
+        const payload=JSON.parse(options?.body||"{}");
+        if(payload.action==="simulate"){
+          window.simulated=payload;
+          return {json:async()=>({scope:"Einzelregel",anchor:"2026-12-27T18:14:29Z",
+            rules:[payload.rule],results:[{name:"Start",ok:true,steps:[["18:14","Anstecken"],["18:15","Soll On","Ist On"]]}]})};
+        }
+        return {json:async()=>({rules:[],revision:1,approved:[]})};
+      };
+      mountRules(document.querySelector("#lab"),api,[]);
+    }""")
+    page.locator("[data-rule-new]").click()
+    page.locator("[data-lab-run]").click()
+    page.locator("[data-lab-copy]").wait_for()
+    assert page.evaluate("window.simulated.action")== "simulate"
+    with page.expect_download() as downloaded:
+        page.locator("[data-lab-download]").click()
+    protocol=downloaded.value.path().read_text()
+    assert "Anstecken" in protocol and "Soll On" in protocol and "Ist On" in protocol
+    page.evaluate("Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{window.copied=text}}});true")
+    page.locator("[data-lab-copy]").click()
+    assert page.evaluate("window.copied")==protocol
     assert not errors, errors
     browser.close()
     server.shutdown()
