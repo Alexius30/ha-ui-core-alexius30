@@ -39,9 +39,12 @@ with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright()
       document.querySelector("alexius30-catalog").shadowRoot.querySelector("main").replaceChildren(logView(hass));
     }""")
     page.get_by_text("offene Systemrisiken",exact=False).wait_for(timeout=3000)
-    assert "Lesetest erfolgreich" in page.locator("summary").inner_text() and "timeout" in page.locator("summary").inner_text()
+    assert "Lesetest erfolgreich" not in page.locator("summary").inner_text()
+    assert "Timeseries Storage" in page.locator("summary").inner_text()
+    assert page.locator("summary").bounding_box()["height"] < 45
     page.locator("summary").click(timeout=3000)
     assert "db.connection" in page.locator("details").inner_text()
+    assert "Lesetest erfolgreich" in page.locator("details").inner_text() and "timeout" in page.locator("details").inner_text()
     page.get_by_role("searchbox").fill("unbekannt")
     page.get_by_text("Keine passenden Ereignisse.").wait_for(timeout=3000)
     page.evaluate("""async()=>{

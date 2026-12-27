@@ -1,3 +1,4 @@
+import {logStyles,localSummary} from "./log-row.mjs";
 import {sourceBar,toleranceChart} from "./charts.mjs";
 import {escape as e,icon} from "./ui.mjs";
 import {timelineMarkup,wireTimelines} from "./timeline.mjs";
@@ -39,8 +40,7 @@ export async function journal(root,api,mode,zone){
  body.innerHTML=(mini?rows.slice(0,3):rows).map(r=>{
  if(logs){
  const parent=rows.find(x=>x[1]===r[4]);
- const color=({INFO:"var(--primary-color)",WARNING:"var(--warning-color)",ERROR:"var(--error-color)",FATAL:"var(--error-color)"})[r[2]];
- return '<details class="plain-details"><summary>'+date(r[0])+' · <b style="color:'+color+'">'+e(r[2])+'</b> '+e(r[5])+(r[4]?' · Folgefehler von '+e(parent?.[5]||r[4]):rows.some(x=>x[4]===r[1])?' · Ursache':'')+'</summary><small>ID '+e(r[1])+' · Vorgang '+e(r[3])+'</small></details>';
+ return '<details class="log-row"><summary>'+localSummary(r)+'</summary><p>'+date(r[0])+' · '+e(r[6]||"Energy Manager")+'</p><p>'+e(r[5])+'</p><p>'+(r[4]?'Folgefehler von '+e(parent?.[5]||r[4]):rows.some(x=>x[4]===r[1])?'Ursache':'')+'</p><small>ID '+e(r[1])+' · Vorgang '+e(r[3])+'</small></details>';
  }
  const line='<div class="rule-card"><div><strong>'+icon('mdi:car-electric')+e(r.car)+'</strong><small>'+date(r.start)+' – '+(r.end?date(r.end):'…')+' · '+e(r.name)+'</small></div><strong style="color:'+(colors[r.status]||"var(--primary-color)")+'">'+icon(r.status==="Erfolgreich"?"mdi:check-circle":r.status==="Fehler"?"mdi:alert-circle":"mdi:clock-outline")+e(r.status)+'</strong><b>'+e(r.kwh??"–")+' kWh</b><b>'+(!r.incomplete&&!r.unpriced&&r.cost!=null?fmt(r.cost)+' €':'–')+'</b><span>'+e(r.samples?.[0]?.[2]??'–')+' → '+e(r.samples?.at(-1)?.[2]??'–')+' %</span></div>'+sourceBar(r.energy);
  if(mini)return line;
@@ -53,6 +53,7 @@ export async function journal(root,api,mode,zone){
  const soc=validSoc?'<h4>Batterieladestand</h4><div class="charge-soc"><span>'+fmt(first,0)+' %</span><span>'+fmt(last,0)+' %</span></div><progress max="100" value="'+Math.max(0,Math.min(100,last))+'"></progress>':"";
  return '<details class="charge-detail"><summary>'+line+'</summary>'+metrics+'<p>'+e(r.point)+' · '+e(r.source)+' · '+e(r.current)+' A · Ziel '+e(r.target??"–")+' %</p><p>Ladebeginn '+(r.began?date(r.began):"–")+' · Ende '+(r.end?date(r.end):"–")+'</p>'+soc+'<div data-chart></div>'+origin+'<h4>Verlauf</h4><ol class="charge-timeline">'+r.events.map(([t,msg])=>'<li>'+date(t)+' · '+e(msg)+'</li>').join("")+'</ol>'+note+'</details>';
  }).join("")||"<p>Noch keine Einträge</p>";
+ if(logs)body.insertAdjacentHTML("beforeend",logStyles);
  if(mini)return;
  if(!logs)root.querySelector("[data-summary]")?.remove();
  if(!logs&&rows.length){

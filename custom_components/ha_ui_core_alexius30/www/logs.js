@@ -1,3 +1,4 @@
+import {logStyles,logSummary} from "./log-row.mjs";
 import {element as el,card,metric,chart,notice,editor} from "./v1.js";
 
 const labels={ha_ui_core_alexius30:"UI Core",ha_timeseries_storage:"Timeseries Storage",ha_energy_manager:"Energy Manager"};
@@ -56,6 +57,7 @@ class LogView extends HTMLElement{
         grid.append(chart("Neue Warnungen und Fehler · UTC",data.days.map(([day,value])=>({
           label:new Date(day*1000).toISOString().slice(5,10),value})),"Einträge"));
         const list=card("Ereignisse · "+data.total);
+        list.insertAdjacentHTML("beforeend",logStyles);
         const children=new Map();
         for(const row of data.entries)if(row.cause){
           if(!children.has(row.cause))children.set(row.cause,[]);
@@ -65,20 +67,21 @@ class LogView extends HTMLElement{
           const item=el("details",null,"item"),summary=el("summary");
           item.dataset.id=e.id;
           item.open=opened.has(e.id);
-          const title=el("strong",e.message+(e.count>1?" × "+e.count:""));
-          const body=el("span");
-          body.style.cssText="display:inline-grid;gap:4px;max-width:100%;overflow-wrap:anywhere";
-          body.append(title,el("small",time(e.last)+" · "+(labels[e.source]||e.source)+(e.subject?" · "+e.subject:""),"muted"));
-          summary.append(
-            notice(e.resolved?"ok":["critical","fatal"].includes(e.level)?"error":e.level,
-              e.resolved?"✓ Behoben":levels[e.level]),body);
-          if(e.expected!=null){
+          item.className="log-row";
+          const sourceName=labels[e.source]||e.source;
+          const rule=e.subject?.split(" · ")[0];
+          const where=rule&&e.code.startsWith("charging.")&&e.subject.includes(" · ")
+            ?(e.code==="charging.blocked"?"Freigabeprüfung ":"Laderegel ")+rule
+            :e.subject||sourceName;
+          summary.innerHTML=logSummary(e.last,e.level,where,e.message,e.resolved);
+          item.append(summary,el("p",sourceName+" · "+(e.subject||e.code)+" · "+e.message),
+            el("p",levels[e.level]+" · "+e.code+" · "+e.id,"muted"),
+            el("p","Erstmals "+time(e.first)+" · Zuletzt "+time(e.last)+" · "+e.count+"×"));
+          if(e.expected!=null||e.actual!=null){
             const pair=el("div",null,"grid");
-            pair.append(metric({label:"Soll",value:e.expected}),metric({label:"Ist",value:e.actual}));
-            body.append(pair);
+            pair.append(metric({label:"Soll",value:e.expected??"Unbekannt"}),metric({label:"Ist",value:e.actual??"Unbekannt"}));
+            item.append(pair);
           }
-          item.append(summary,el("p",levels[e.level]+" · "+e.code+" · "+e.id,"muted"),
-            el("p","Erstmals "+time(e.first)));
           for(const [i,cause] of e.chain.entries())item.append(el("div","↳ "+(i+1)+" · "+cause));
           if(e.cause)item.append(el("p","Ursachen-ID "+e.cause,"muted"));
           for(const child of children.get(e.id)||[])item.append(el("p","↳ "+child.message+" · "+(child.resolved?"Behoben":"Folgeereignis")));
