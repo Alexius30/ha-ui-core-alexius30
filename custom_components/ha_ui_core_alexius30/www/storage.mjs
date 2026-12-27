@@ -10,7 +10,7 @@ import {
   icons,
 } from "./components.js";
 // The server owns rule evaluation, validation and persistence. No state subscriptions.
-export function configure(host, ui, {title,pages,fields,states,classNames={},requestData,source,reportFailure,readHistory}) {
+export function configure(host, ui, {title,pages,fields,states,classNames={},requestData,source,reportFailure,readHistory,readCapture}) {
   const { element: el, card, metric, searchable, notice } = ui;
 
   let selected = {},
@@ -315,7 +315,41 @@ export function configure(host, ui, {title,pages,fields,states,classNames={},req
       tile("conflict","Intervallkonflikte","Widersprüchliche Profile","alert","#338eed");
       tile("","Alle Entitäten","Aktueller HA-Bestand","database","#3988ce",rows.size);
       if(known)tile("new","Neue Entitäten","Seit der Bestandsprüfung","plus-circle","#9679db",pending.entity.size);
+      if(counts.get("paused"))tile("paused","Pausiert","Erfassung ausgesetzt","pause","#e8a223");
+      if(counts.get("provisional"))tile("provisional","Vorläufig","Zur Erfassung vorgesehen","clock-outline","#338eed");
       content.append(grid);
+      if (data.capture?.live_events != null && readCapture) {
+        const box=section("Erfassungsstatus · Simulation"), metrics=el("div",null,"action-grid");
+        const status=text("");
+        status.setAttribute("aria-live","polite");
+        const when=value=>value ? new Date(value).toLocaleString("de-AT") : "–";
+        const renderStatus=s=>{
+          status.textContent=(s.listening ? "HA-Empfang aktiv" : "HA-Empfang inaktiv")
+            + (s.pending ? " · Initialisierung offen für "+number.format(s.pending)+" Entitäten" : "")
+            + " · Stand "+new Date().toLocaleTimeString("de-AT");
+          metrics.replaceChildren(...[
+            ["Zur Erfassung vorgesehen",s.eligible_entities,"Freigegeben oder vorläufig"],
+            ["HA-Ereignisse",s.live_events,"Inklusive gefilterter · zuletzt "+when(s.last_live)],
+            ["Simulierte Messpunkte",s.simulated,"Inklusive Start und Intervallen · zuletzt "+when(s.last_sample)],
+            ["Gefiltert",s.filtered,"Durch Regeln ausgeschlossen"],
+            ["Zurückgestellt",s.deferred,"Aufgrund des Speicherprofils"],
+            ["Ungültig",s.invalid,"Nicht verwertbare Werte oder Ereignisse"]
+          ].map(([label,n,detail])=>metric({label,value:number.format(n),detail})));
+        };
+        const refresh=button("Status aktualisieren",async()=>{
+          refresh.disabled=true;
+          try {
+            const snapshot=await readCapture();
+            renderStatus(snapshot);
+            if(box.isConnected)data.capture=snapshot;
+          } catch {
+            metrics.replaceChildren();
+            status.textContent="Status nicht verfügbar. Verbindung und Administratorrechte prüfen.";
+          } finally {refresh.disabled=false;}
+        });
+        box.append(text("Seit Integrationsstart · Gespeicherte Einstellungen · Keine Messpunkte in der Datenbank gespeichert"),line(status,refresh),metrics);
+        renderStatus(data.capture);
+      }
       const reviewButton=button("Entitäten prüfen",()=>navigate("entity",false,"unselected"));
       reviewButton.className="primary-action";
       const reviewLine=line(line(icon("alert","#e8a223"),el("b",(counts.get("unselected")||0)+" Entitäten ohne Zuordnung")),reviewButton);
