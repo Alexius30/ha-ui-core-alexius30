@@ -1,10 +1,12 @@
 import {escape,section} from "./ui.mjs";
 
+const statusText=test=>test.injected?"⚠ Simulierter Fehler · Schutzreaktion geprüft":test.ok?"✓ Bestanden":"⚠ Nicht bestanden";
+
 export function protocol(report) {
   const {results,...context}=report;
   const lines=["Energy Manager · Laderegelprüfung · Simulation",JSON.stringify(context,null,2)];
   for(const test of results){
-    lines.push("",test.name+" · "+(test.ok?"Bestanden":"Fehler"));
+    lines.push("",test.name+" · "+statusText(test));
     test.steps.forEach((step,i)=>lines.push((i+1)+". "+step.join(" · ")));
     if(test.reason)lines.push(test.reason);
   }
@@ -17,8 +19,8 @@ export function showReport(target,report){
   target.innerHTML=section("Laderegelprüfung · "+passed+" / "+report.results.length+" bestanden",
     '<p class="hint">'+escape(report.scope)+" · "+escape(report.rules[0].name)+
     ' · Virtuelle Hardwarefreigabe. Kein Nachweis der realen Gerätefunktion.</p>'+
-    report.results.map(test=>'<details class="plain-details" '+(test.ok?"":"open")+'><summary>'+
-      escape((test.ok?"✓ Bestanden":"⚠ Fehler")+" · "+test.name)+'</summary>'+
+    report.results.map(test=>'<details class="plain-details" '+(test.ok||test.injected?"":"open")+'><summary>'+
+      escape(statusText(test)+" · "+test.name)+'</summary>'+
       (test.reason?'<p>'+escape(test.reason)+'</p>':"")+
       '<ol>'+test.steps.map(step=>'<li>'+escape(step.join(" · "))+'</li>').join("")+'</ol></details>').join("")+
     '<div class="rule-actions"><button type="button" class="secondary" data-lab-copy>Protokoll kopieren</button>'+
