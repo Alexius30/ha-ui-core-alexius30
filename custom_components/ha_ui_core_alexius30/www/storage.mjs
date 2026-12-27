@@ -324,16 +324,37 @@ export function configure(host, ui, {title,pages,fields,states,classNames={},req
         const status=text("");
         status.setAttribute("aria-live","polite");
         const when=value=>value ? new Date(value).toLocaleString("de-AT") : "–";
+        const breakdown=el("details");
+        const reasons={interval:"Intervall noch offen",minimum:"Mindestabstand",
+          threshold:"Unter Mindeständerung",unchanged:"Unverändert",
+          non_numeric:"Kein Zahlenvergleich möglich",late:"Verspätet"};
         const renderStatus=s=>{
           status.textContent=(s.listening ? "HA-Empfang aktiv" : "HA-Empfang inaktiv")
             + (s.pending ? " · Initialisierung offen für "+number.format(s.pending)+" Entitäten" : "")
             + " · Stand "+when(s.receivedAt);
+          breakdown.hidden=!s.deferred_reasons;
+          if(!breakdown.hidden){
+            const fmt=number.format;
+            const list=entries=>entries.sort((a,b)=>b[1]-a[1])
+              .map(([name,n])=>name+" ("+fmt(n)+")").join(" · ") || "Keine";
+            const profiles=s.deferred_profiles.map(({id,name,count})=>[
+              name ?? (id==="@default"?"Standard":id==="@other"?"Weitere":"Entfernt ("+id+")"),count]);
+            breakdown.replaceChildren(el("summary","Zähler prüfen · Gründe und Profile"),
+              text("Eingänge · HA "+fmt(s.live_events)+" + Initialisierung "+fmt(s.seed)
+                +" + Intervallprüfung "+fmt(s.timer)+" = "+fmt(s.events)),
+              text("Ergebnisse · Simuliert "+fmt(s.simulated)+" + gefiltert "+fmt(s.filtered)
+                +" + übersprungen "+fmt(s.deferred)+" + entfernt "+fmt(s.ignored)
+                +" + ungültig "+fmt(s.invalid)+" = "+fmt(s.events)),
+              text("Übersprungen nach Grund · "+list(Object.entries(s.deferred_reasons)
+                .map(([id,n])=>[reasons[id]??id,n]))),
+              text("Dieselben Werte nach Profil · "+list(profiles)));
+          }
           metrics.replaceChildren(...[
             ["Zur Erfassung vorgesehen",s.eligible_entities,"Freigegeben oder vorläufig"],
             ["HA-Ereignisse",s.live_events,"Inklusive gefilterter · zuletzt "+when(s.last_live)],
             ["Simulierte Messpunkte",s.simulated,"Inklusive Start und Intervallen · zuletzt "+when(s.last_sample)],
             ["Gefiltert",s.filtered,"Durch Regeln ausgeschlossen"],
-            ["Zurückgestellt",s.deferred,"Aufgrund des Speicherprofils"],
+            ["Übersprungen",s.deferred,s.deferred_reasons?"Keine Warteschlange · Gründe unten":"Keine Warteschlange"],
             ["Ungültig",s.invalid,"Nicht verwertbare Werte oder Ereignisse"]
           ].map(([label,n,detail])=>metric({label,value:number.format(n),detail})));
         };
@@ -345,11 +366,12 @@ export function configure(host, ui, {title,pages,fields,states,classNames={},req
             renderStatus(snapshot);
             if(box.isConnected)data.capture=snapshot;
           } catch {
+            breakdown.hidden=true;
             metrics.replaceChildren();
             status.textContent="Status nicht verfügbar. Verbindung und Administratorrechte prüfen.";
           } finally {refresh.disabled=false;}
         });
-        box.append(text("Seit Integrationsstart · Gespeicherte Einstellungen · Simulation schreibt keine Messpunkte in die Datenbank"),line(status,refresh),metrics);
+        box.append(text("Seit Integrationsstart · Gespeicherte Einstellungen · Simulation schreibt keine Messpunkte in die Datenbank"),line(status,refresh),metrics,breakdown);
         renderStatus(data.capture);
       }
       const reviewButton=button("Entitäten prüfen",()=>navigate("entity",false,"unselected"));
