@@ -167,6 +167,7 @@ export function configure(host, ui, {title,pages,fields,states,classNames={},req
       const anchor=page===2 && previewing ? [...content.querySelectorAll(".filter-row")].find(node=>node.getBoundingClientRect().top>=0):null;
       const offset=anchor?.getBoundingClientRect().top;
       data=response;
+      if(data.capture)data.capture.receivedAt=Date.now();
       if(!previewing)cfg=structuredClone(data.config);
       if(action==="import"){dirty=true;selected={}}
       if (action === "read" || action === "save") {
@@ -326,7 +327,7 @@ export function configure(host, ui, {title,pages,fields,states,classNames={},req
         const renderStatus=s=>{
           status.textContent=(s.listening ? "HA-Empfang aktiv" : "HA-Empfang inaktiv")
             + (s.pending ? " · Initialisierung offen für "+number.format(s.pending)+" Entitäten" : "")
-            + " · Stand "+new Date().toLocaleTimeString("de-AT");
+            + " · Stand "+when(s.receivedAt);
           metrics.replaceChildren(...[
             ["Zur Erfassung vorgesehen",s.eligible_entities,"Freigegeben oder vorläufig"],
             ["HA-Ereignisse",s.live_events,"Inklusive gefilterter · zuletzt "+when(s.last_live)],
@@ -340,6 +341,7 @@ export function configure(host, ui, {title,pages,fields,states,classNames={},req
           refresh.disabled=true;
           try {
             const snapshot=await readCapture();
+            snapshot.receivedAt=Date.now();
             renderStatus(snapshot);
             if(box.isConnected)data.capture=snapshot;
           } catch {
@@ -347,7 +349,7 @@ export function configure(host, ui, {title,pages,fields,states,classNames={},req
             status.textContent="Status nicht verfügbar. Verbindung und Administratorrechte prüfen.";
           } finally {refresh.disabled=false;}
         });
-        box.append(text("Seit Integrationsstart · Gespeicherte Einstellungen · Keine Messpunkte in der Datenbank gespeichert"),line(status,refresh),metrics);
+        box.append(text("Seit Integrationsstart · Gespeicherte Einstellungen · Simulation schreibt keine Messpunkte in die Datenbank"),line(status,refresh),metrics);
         renderStatus(data.capture);
       }
       const reviewButton=button("Entitäten prüfen",()=>navigate("entity",false,"unselected"));
