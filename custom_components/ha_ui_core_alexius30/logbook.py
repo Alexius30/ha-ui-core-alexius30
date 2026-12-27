@@ -183,3 +183,7 @@ def write_file(path, settings, rows):
         os.replace(temp, path)
     finally:
         temp.unlink(missing_ok=True)
+
+
+def async_describe_events(hass, async_describe_event):
+    """HA discovers this local journal as a logbook platform. No events to register."""
