@@ -63,6 +63,9 @@ export function ruleEditor(rule, points, rules=[], priceConfig={},caps={}) {
     '</div>'+editorSection("Aktionen",'<div class="rule-setpoints" data-setpoints>'+setpointMarkup(rule,caps)+'</div>')+
     editorSection("Home-Assistant-Bedienung",select("ha_control","Bedienung",rule.ha_control||"",[["","Keine Entität"],["button","Button · Regel starten"],["switch","Schalter · Regel ein/aus"],["both","Button und Schalter"]])+
     '<small data-button-hint '+(["button","both"].includes(rule.ha_control)?"":"hidden")+'>'+icon("mdi:check-circle-outline")+' Manueller Start per HA-Button nach Freigabe möglich</small>')+
+    '<div class="rule-module"><h4>Laderegelprüfung</h4><p class="hint">Entwurf virtuell aktivieren und testen. Es werden keine Geräte geschaltet und keine Regeln gespeichert.</p>'+
+    select("lab_scope","Prüfumfang","single",[["single","Nur diese Regel"],["combined","Auch aktive Regeln am selben Ladepunkt"]])+
+    '<button type="button" class="secondary" data-lab-run>Regel simulieren</button></div>'+
     '<div class="rule-actions"><button type="submit" class="primary">Inaktiv speichern</button><button type="button" class="secondary" data-rule-preview>Vorschau</button><button type="button" class="secondary" data-rule-cancel>Schließen</button></div></form>';
 }
 const fmt=(x,unit)=>x==null?"—":Number(x).toLocaleString("de-AT",{maximumFractionDigits:2})+" "+unit;
@@ -112,7 +115,7 @@ export function mountRules(root, api, points, priceConfig={}) {
   const display=(message="")=>{
     root.innerHTML=section("Laderegeln",'<div role="status" class="hint" data-rule-status>'+escape(message)+'</div>'+
       (records?[...records.rules].sort((a,b)=>a.priority-b.priority).map(r=>'<article class="rule-card"><div><strong>'+escape(r.name||"Unbenannte Regel")+'</strong><small>'+escape(points.find(p=>p.id===r.charge_point_id)?.name||"Kein verfügbarer Ladepunkt")+' · Priorität '+escape(r.priority)+'</small></div><span class="rule-status" data-auto="'+!!r.automatic+'" data-approval="'+escape(r.id)+'">'+(r.enabled?"Aktiv":"Inaktiv")+'</span><div class="rule-actions"><button class="secondary small" data-rule-edit="'+escape(r.id)+'">Bearbeiten / Vorschau</button><button class="secondary small" data-rule-arm="'+escape(r.id)+'">'+(r.enabled?"Deaktivieren":"Aktivieren")+'</button>'+'<button class="secondary small" data-test-rule="'+escape(r.id)+'">Hardware prüfen</button>'+'<button class="danger small" data-rule-delete="'+escape(r.id)+'">Entfernen</button></div></article>').join("")||'<p class="empty">Noch keine Laderegeln.</p>':'<p class="hint">Regeln noch nicht geladen.</p>')+
-      (records?priorityList(records.rules)+(records.priority_notice?'<p class="hint">'+escape(records.priority_notice)+'</p>':""):"")+(draft?ruleEditor(draft,points,records.rules,priceConfig,records.capabilities||{}):"")+'<div data-rule-result></div><div data-rule-plan>'+(planData?planMarkup(planData):'')+'</div>',"Neue Regeln sind immer inaktiv. Hardwaretest und Erstfreigabe erfolgen separat.",
+      (records?priorityList(records.rules)+(records.priority_notice?'<p class="hint">'+escape(records.priority_notice)+'</p>':""):"")+(draft?ruleEditor(draft,points,records.rules,priceConfig,records.capabilities||{}):"")+'<div data-lab-output></div><div data-rule-result></div><div data-rule-plan>'+(planData?planMarkup(planData):'')+'</div>',"Neue Regeln sind immer inaktiv. Hardwaretest und Erstfreigabe erfolgen separat.",
       records?'<div class="rule-actions"><button class="secondary" data-rule-new>Regel hinzufügen</button><button class="secondary" data-rule-plan-refresh>Ladeplanung aktualisieren</button></div>':'<button class="secondary" data-rule-retry>Neu laden</button>');
     wireTimelines(root);
   };
@@ -149,7 +152,9 @@ export function mountRules(root, api, points, priceConfig={}) {
     }
   });
   root.addEventListener("change",e=>{const el=e.target;if(el.matches("[name=tariff_scope]")){root.querySelector("[data-rule-zones]").hidden=el.value==="all";}else if(el.matches("input[type=checkbox]")){const module=root.querySelector('[data-rule-module="'+el.name+'"]');if(module)module.hidden=!el.checked;}});
-  root.addEventListener("input",e=>{if(e.target.closest(".rule-editor")){request++;const result=root.querySelector("[data-rule-result]");if(result)result.textContent="Einstellungen geändert – Vorschau neu berechnen."; }});
+  root.addEventListener("input",e=>{if(e.target.closest(".rule-editor")){request++;const lab=root.querySelector("[data-lab-output]");
+    if(lab?.querySelector("[data-lab-copy]")&&!lab.dataset.stale){lab.prepend("Entwurf geändert. Bitte erneut prüfen.");lab.dataset.stale="1";}
+    const result=root.querySelector("[data-rule-result]");if(result)result.textContent="Einstellungen geändert – Vorschau neu berechnen."; }});
   root.addEventListener("submit",async e=>{
     const form=e.target;
     if(!form.matches(".rule-editor"))return;e.preventDefault();if(busy)return;
@@ -177,6 +182,25 @@ export function mountRules(root, api, points, priceConfig={}) {
   root.addEventListener("click",async e=>{
     const b=e.target.closest("button");if(!b||busy)return;
     const d=b.dataset;
+    if("labRun" in d){
+      const form=b.closest("form"),target=root.querySelector("[data-lab-output]");
+      const seq=++request;
+      busy=true;b.disabled=true;delete target.dataset.stale;
+      target.textContent="Virtuelle Ladeabläufe werden geprüft …";
+      try{
+        const rule=readRule(form,draft);
+        const combined=form.elements.lab_scope.value==="combined";
+        const {showReport}=await import("./rule-lab.mjs");
+        const report=await json(route,{action:"simulate",revision:records.revision,rule,combined});
+        if(root.contains(target)){
+          showReport(target,report);
+          if(seq!==request)target.prepend("Entwurf inzwischen geändert. Ergebnis gilt für den vorherigen Stand.");
+          target.scrollIntoView({block:"nearest"});
+        }
+      }catch(err){target.textContent=err.message||"Simulation nicht verfügbar. Version des Energy Managers prüfen.";}
+      finally{busy=false;b.disabled=false;}
+      return;
+    }
     if("rulePlanRefresh" in d){if(draft){msg("Bitte zuerst speichern oder schließen.");return;}await load();return;}
     if("ruleRetry" in d){await load();return;}
     if("ruleNew" in d){if(draft&&!confirm("Ungespeicherte Regel verwerfen?"))return;if(records.rules.length>=100){msg("Maximal 100 Regeln. Bitte zuerst eine Regel entfernen.");return;}draft=newRule();request++;display();return;}
