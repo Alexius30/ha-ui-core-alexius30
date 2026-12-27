@@ -77,6 +77,9 @@ class Service:
     vol.Required("type"): DOMAIN + "/logs",
     vol.Optional("source", default=""): str,
     vol.Optional("level", default=""): str,
+    vol.Optional("category", default=""): str,
+    vol.Optional("since", default=0): int,
+    vol.Optional("diagnose"): vol.In([0,5,15,60]),
     vol.Optional("search", default=""): vol.All(str, vol.Length(max=128)),
     vol.Optional("page", default=0): vol.All(int, vol.Range(min=0)),
     vol.Optional("active", default=False): bool,
@@ -101,6 +104,9 @@ async def logs(hass, connection, msg):
         connection.send_result(key)
         return
     book = service.book
+    if "diagnose" in msg:
+        book.diagnostic = dict(source=msg["source"], until=book.clock()+60*msg["diagnose"])
+        service.changed()
     if "settings" in msg and service.read_only:
         connection.send_error(key, "read_only", "Archiv geschützt. Nur RAM-Betrieb.")
         return
@@ -113,7 +119,7 @@ async def logs(hass, connection, msg):
         book.prune()
         book.emit(DOMAIN, "settings.saved")
         await service.flush()
-    result = book.query(**{k: msg[k] for k in ("source", "level", "page", "active", "search")})
+    result = book.query(**{k: msg[k] for k in ("source", "level", "page", "active", "search","category","since")})
     connection.send_result(key, dict(result, failed=service.failed))
 
 
@@ -133,5 +139,5 @@ async def setup(hass):
         service.book.emit(DOMAIN, "archive.failed", "error")
     service.cancel_timer = async_track_time_interval(hass, service.maintain, timedelta(hours=1))
     service.cancel_stop = hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, service.close)
-    state.update(service=service, logs_v1=service.book.emit)
+    state.update(service=service, logs_v1=service.book.emit, logs_v2=service.book.emit, register_logs=service.book.register)
     service.book.emit(DOMAIN, "core.started")

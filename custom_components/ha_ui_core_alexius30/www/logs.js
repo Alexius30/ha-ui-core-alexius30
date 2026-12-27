@@ -2,6 +2,7 @@ import {element as el,card,metric,chart,notice,editor} from "./v1.js";
 
 const labels={ha_ui_core_alexius30:"UI Core",ha_timeseries_storage:"Timeseries Storage",ha_energy_manager:"Energy Manager"};
 const levels={debug:"Debug",info:"Info",warning:"Warnung",error:"Fehler",critical:"Kritisch",fatal:"Fatal"};
+const categories={state:"Zustandswechsel",decision:"Regelentscheidungen",command:"Steuerbefehle",config:"Konfiguration",incident:"Fehler und Behebungen",trace:"Diagnose"};
 const time=t=>new Date(t*1000).toLocaleString("de-AT");
 const button=(label,fn)=>{const b=el("button",label);b.onclick=fn;return b};
 function select(label,values){
@@ -16,6 +17,10 @@ class LogView extends HTMLElement{
     const filters=el("div",null,"segments"),scope=select("Alle Integrationen",labels);
     scope.value=source;
     const level=select("Alle Stufen",levels),search=el("input"),active=el("input");
+    const category=select("Alle Kategorien",categories), period=select("Gesamter Zeitraum",{"1":"Letzte Stunde","24":"Letzte 24 Stunden","168":"Letzte 7 Tage"});
+    const diagnosis=el("div",null,"line"), duration=select("Diagnose aus",{"5":"5 min","15":"15 min","60":"60 min"});
+    const diagState=el("span",null,"muted");
+    diagnosis.append(duration,button("Diagnose übernehmen",()=>refresh({diagnose:Number(duration.value)})),diagState);
     search.type="search";search.placeholder="Code, Ereignis oder ID";search.maxLength=128;
     search.setAttribute("aria-label",search.placeholder);
     active.type="checkbox";
@@ -27,10 +32,14 @@ class LogView extends HTMLElement{
       const request=++seq;
       try{
         const data=await hass.callWS({type:"ha_ui_core_alexius30/logs",source:scope.value,
+          category:category.value,since:period.value?Math.floor(Date.now()/1000)-Number(period.value)*3600:0,
           level:level.value,search:search.value,active:active.checked,page,...options});
         if(request!==seq||!this.isConnected)return;
         page=data.page;
+        for(const name of data.sources||[])if(![...scope.options].some(o=>o.value===name))scope.add(new Option(name,name));
         status.replaceChildren();
+        const d=data.diagnostic;
+        diagState.textContent=d?.until>Date.now()/1000?(labels[d.source]||"Alle Integrationen")+" bis "+time(d.until):"Diagnose inaktiv";
         if(data.stats.fatal) {
           const alert=el("strong","⚠ FATAL · "+data.stats.fatal+" offene Systemrisiken – sofort prüfen");
           alert.setAttribute("role","alert");
@@ -42,18 +51,37 @@ class LogView extends HTMLElement{
         const grid=el("div",null,"grid");
         for(const [key,label] of [["root","Offen ohne Ursache"],["dependent","Offene Folgeereignisse"],["events","Ereignisse inkl. Wiederholungen"]])
           grid.append(metric({label,value:data.stats[key]||0}));
-        results.replaceChildren(grid,chart("Neue Warnungen und Fehler · UTC",data.days.map(([day,value])=>({
+        const opened=new Set([...results.querySelectorAll("details[open]")].map(x=>x.dataset.id));
+        results.replaceChildren();
+        grid.append(chart("Neue Warnungen und Fehler · UTC",data.days.map(([day,value])=>({
           label:new Date(day*1000).toISOString().slice(5,10),value})),"Einträge"));
         const list=card("Ereignisse · "+data.total);
+        const children=new Map();
+        for(const row of data.entries)if(row.cause){
+          if(!children.has(row.cause))children.set(row.cause,[]);
+          children.get(row.cause).push(row);
+        }
         for(const e of data.entries){
           const item=el("details",null,"item"),summary=el("summary");
-          summary.append(el("span",time(e.last)+" · "+labels[e.source],"muted"),
+          item.dataset.id=e.id;
+          item.open=opened.has(e.id);
+          const title=el("strong",e.message+(e.count>1?" × "+e.count:""));
+          const body=el("span");
+          body.style.cssText="display:inline-grid;gap:4px;max-width:100%;overflow-wrap:anywhere";
+          body.append(title,el("small",time(e.last)+" · "+(labels[e.source]||e.source)+(e.subject?" · "+e.subject:""),"muted"));
+          summary.append(
             notice(e.resolved?"ok":["critical","fatal"].includes(e.level)?"error":e.level,
-              (e.resolved?"Behoben · ":"")+(e.level==="fatal"?"⚠ FATAL · ":"")+e.message+" × "+e.count));
+              e.resolved?"✓ Behoben":levels[e.level]),body);
+          if(e.expected!=null){
+            const pair=el("div",null,"grid");
+            pair.append(metric({label:"Soll",value:e.expected}),metric({label:"Ist",value:e.actual}));
+            body.append(pair);
+          }
           item.append(summary,el("p",levels[e.level]+" · "+e.code+" · "+e.id,"muted"),
             el("p","Erstmals "+time(e.first)));
           for(const [i,cause] of e.chain.entries())item.append(el("div","↳ "+(i+1)+" · "+cause));
           if(e.cause)item.append(el("p","Ursachen-ID "+e.cause,"muted"));
+          for(const child of children.get(e.id)||[])item.append(el("p","↳ "+child.message+" · "+(child.resolved?"Behoben":"Folgeereignis")));
           list.append(item);
         }
         if(!data.total)list.append(el("p","Keine passenden Ereignisse."));
@@ -61,11 +89,22 @@ class LogView extends HTMLElement{
         prev.disabled=!page;next.disabled=(page+1)*20>=data.total;
         const nav=el("div",null,"line");nav.append(prev,el("span","Seite "+(page+1)),next);
         list.append(nav);results.append(list);
+        results.append(grid);
         if(!source&&!settings.childElementCount){
           const draft={...data.settings},panel=card("Globale Einstellungen");
+          const policy=editor([{key:"profile",label:"Protokollierungsprofil",value:draft.profile||"smart",options:[["smart","Intelligent"],["minimal","Minimal"],["custom","Benutzerdefiniert"]]}],(_,v)=>{draft.profile=v;choices.hidden=v!=="custom"});
+          const choices=el("fieldset");
+          choices.hidden=draft.profile!=="custom";
+          for(const [key,name] of Object.entries(categories)){
+            const label=el("label"),box=el("input");
+            box.type="checkbox";box.checked=draft.categories?.includes(key)??true;
+            box.onchange=()=>{draft.categories=[...choices.querySelectorAll("input:checked")].map(x=>x.value)};
+            box.value=key;label.append(box,el("span",name));choices.append(label);
+          }
+          panel.append(policy,choices,el("p","Kritische Ereignisse bleiben aktiv. Diagnose gilt für die ausgewählte Integration.","muted"));
           const form=editor(Object.entries({days:"Aufbewahrung (Tage)",mb:"Archiv (MB)",capacity:"Puffer (Einträge)",
             level:"Protokoll ab",persist:"Lokal speichern",group:"Wiederholungen bündeln"}).map(([key,label])=>({
-              key,label,value:draft[key],type:typeof draft[key]==="boolean"?"checkbox":"number",
+              key,label,value:draft[key],type:key==="level"?"select":typeof draft[key]==="boolean"?"checkbox":"number",
               options:key==="level"?Object.entries(levels):undefined,min:1,max:({days:365,mb:100,capacity:20000})[key]
             })),(key,value)=>draft[key]=value);
           panel.append(form,el("p","Kleinere Grenzen können alte Einträge entfernen. Ohne Speicherung wird das lokale Archiv geleert.","muted"),
@@ -88,10 +127,10 @@ class LogView extends HTMLElement{
     };
     const reset=()=>{page=0;refresh()};
     search.oninput=()=>{clearTimeout(timer);timer=setTimeout(reset,250)};
-    scope.onchange=level.onchange=active.onchange=reset;
+    category.onchange=period.onchange=scope.onchange=level.onchange=active.onchange=reset;
     if(!source)filters.append(scope);
-    filters.append(level,toggle,button("Protokoll aktualisieren",()=>refresh()));
-    this.replaceChildren(filters,search,status,results,settings);
+    filters.append(level,category,period,toggle,button("Protokoll aktualisieren",()=>refresh()));
+    this.replaceChildren(el("h2","Logcenter"),filters,search,status,results,diagnosis,settings);
     this.cleanup=()=>{seq++;clearTimeout(timer)};
     refresh();
     if(hass.connection?.subscribeMessage){

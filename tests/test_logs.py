@@ -65,3 +65,30 @@ class FatalTest(unittest.TestCase):
         for code in logs.FATAL:
             journal.emit(EM, code, "info")
         self.assertEqual(journal.query(level="fatal")["total"], 3)
+
+class StateComparisonTest(unittest.TestCase):
+    def test_isolation_policy_and_expiry(self):
+        j=logs.Journal(clock=lambda:10)
+        for name in ("R4","Garage"):
+            j.emit(EM,"charging.blocked","warning",subject=name,expected="Off",actual="Neutral")
+        self.assertEqual(j.query(search="neutral")["total"],2)
+        j.emit(EM,"charging.blocked","warning",subject="R4",resolved=True)
+        self.assertEqual(j.query(active=True)["entries"][0]["subject"],"Garage")
+        j.diagnostic=dict(source=EM,until=11)
+        self.assertTrue(j.emit(EM,"charging.trace","debug"))
+        self.assertIsNone(j.emit(TS,"config.saved","debug"))
+        j.clock=lambda:11
+        self.assertIsNone(j.emit(EM,"charging.trace","debug"))
+        j.settings.update(profile="custom",categories=[])
+        self.assertTrue(j.emit(EM,"charging.stopped","fatal",expected="Off",actual="token=private"))
+        self.assertNotIn("private",str(j.query()))
+        j.clock=lambda:10**8
+        self.assertEqual(j.query()["total"],1)
+
+    def test_extensible_registry(self):
+        j=logs.Journal()
+        j.register("demo_source",{"test.check":"Testprüfung"})
+        self.assertTrue(j.emit("demo_source","test.check","error",expected="On",actual="Off"))
+        self.assertEqual(j.query()["entries"][0]["message"],"Testprüfung")
+        with self.assertRaises(ValueError):
+            j.register("demo_source",{"test.check":"Umbenannt"})
