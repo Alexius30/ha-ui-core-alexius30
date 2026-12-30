@@ -103,9 +103,13 @@ return {status:init,start:run,stop:done,review:{...done,token:'ok',report:{total
       mountRules(document.querySelector("#lab"),api,[]);
     }""")
     page.locator("[data-rule-new]").click()
+    keep=page.locator('[name="keep_on_restart"]')
+    assert not keep.is_checked()
+    keep.check()
     page.locator("[data-lab-run]").click()
     page.locator("[data-lab-copy]").wait_for()
     assert page.evaluate("window.simulated.action")== "simulate"
+    assert page.evaluate("window.simulated.rule.keep_on_restart") is True
     with page.expect_download() as downloaded:
         page.locator("[data-lab-download]").click()
     protocol=downloaded.value.path().read_text()
